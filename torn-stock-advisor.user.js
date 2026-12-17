@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      1.5.1
+// @version      1.6.0
 // @description  Stock advisor, job scanner & more for Torn City. No paywall, no external servers.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -324,6 +324,32 @@
     .tsa-tab.active {
       color: ${C.green};
       border-bottom-color: ${C.green};
+    }
+
+    /* ── Sub Tabs ── */
+    .tsa-subtabs {
+      display: flex;
+      gap: 0;
+      padding: 0 12px;
+      border-bottom: 1px solid ${C.border};
+      background: ${C.bg};
+    }
+    .tsa-subtab {
+      padding: 7px 10px 6px;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: ${C.text3};
+      font-size: 10px;
+      font-weight: 600;
+      transition: all 0.15s;
+      border-bottom: 2px solid transparent;
+      font-family: inherit;
+    }
+    .tsa-subtab:hover { color: ${C.text2}; }
+    .tsa-subtab.active {
+      color: ${C.text};
+      border-bottom-color: ${C.amber};
     }
 
     /* ── Body ── */
@@ -906,13 +932,12 @@
           <button class="tsa-close" id="tsa-close">✕</button>
         </div>
       </div>
-      <div class="tsa-tabs">
-        <button class="tsa-tab active" data-tab="recommend">Picks</button>
-        <button class="tsa-tab" data-tab="portfolio">Portfolio</button>
-        <button class="tsa-tab" data-tab="all">All Stocks</button>
-        <button class="tsa-tab" data-tab="jobs">Jobs</button>
-        <button class="tsa-tab" data-tab="settings">Settings</button>
+      <div class="tsa-tabs" id="tsa-primary-tabs">
+        <button class="tsa-tab active" data-section="stocks">Stocks</button>
+        <button class="tsa-tab" data-section="jobs">Jobs</button>
+        <button class="tsa-tab" data-section="settings">Settings</button>
       </div>
+      <div class="tsa-subtabs" id="tsa-sub-tabs"></div>
       <div class="tsa-body" id="tsa-body"></div>
     `;
     document.body.appendChild(panel);
@@ -934,18 +959,93 @@
       }
     });
 
-    $$('.tsa-tab').forEach(tab => {
+    // Primary tab click → update sub-tabs and render
+    $$('#tsa-primary-tabs .tsa-tab').forEach(tab => {
       tab.addEventListener('click', () => {
-        $$('.tsa-tab').forEach(t => t.classList.remove('active'));
+        $$('#tsa-primary-tabs .tsa-tab').forEach(t => t.classList.remove('active'));
         tab.classList.add('active');
-        renderTab(tab.dataset.tab);
+        currentSection = tab.dataset.section;
+        updateSubTabs();
       });
     });
+
+    updateSubTabs();
   }
 
+  // ── Navigation State ──
   let cachedAnalysis = null;
   let cachedWorkStats = null;
   let lastUpdated = null;
+  let currentSection = 'stocks';
+  let currentSubTab = { stocks: 'recommend', jobs: 'hiring', settings: null };
+
+  const SUB_TABS = {
+    stocks: [
+      { id: 'recommend', label: 'Picks' },
+      { id: 'portfolio', label: 'Portfolio' },
+      { id: 'all',       label: 'All Stocks' },
+    ],
+    jobs: [
+      { id: 'hiring',   label: 'Hiring Now' },
+      { id: 'city',     label: 'City Jobs' },
+      { id: 'specials', label: 'Specials' },
+      { id: 'allTypes', label: 'All Types' },
+    ],
+    settings: [],
+  };
+
+  function updateSubTabs() {
+    const container = $('#tsa-sub-tabs');
+    if (!container) return;
+    const subs = SUB_TABS[currentSection] || [];
+
+    if (subs.length === 0) {
+      container.style.display = 'none';
+    } else {
+      container.style.display = 'flex';
+      const activeId = currentSubTab[currentSection] || subs[0].id;
+      container.innerHTML = subs.map(s =>
+        `<button class="tsa-subtab${s.id === activeId ? ' active' : ''}" data-subtab="${s.id}">${s.label}</button>`
+      ).join('');
+
+      $$('.tsa-subtab', container).forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentSubTab[currentSection] = btn.dataset.subtab;
+          updateSubTabs();
+        });
+      });
+    }
+
+    renderCurrentView();
+  }
+
+  function renderCurrentView() {
+    const body = $('#tsa-body');
+    if (!body) return;
+
+    if (currentSection === 'settings') {
+      renderSettings(body);
+      return;
+    }
+
+    if (currentSection === 'jobs') {
+      const sub = currentSubTab.jobs || 'hiring';
+      renderJobs(body, sub);
+      return;
+    }
+
+    // Stocks section
+    if (!cachedAnalysis) {
+      body.innerHTML = '<div class="tsa-loading"><div class="tsa-spinner"></div>Loading…</div>';
+      return;
+    }
+    const sub = currentSubTab.stocks || 'recommend';
+    switch (sub) {
+      case 'recommend': renderRecommend(body); break;
+      case 'portfolio': renderPortfolio(body); break;
+      case 'all':       renderAll(body);       break;
+    }
+  }
 
   function togglePanel(show) {
     const p = $('#tsa-panel');
@@ -957,8 +1057,7 @@
       const stale = !lastUpdated || (Date.now() - lastUpdated > 120000);
       if (stale || !cachedAnalysis) loadData();
       else {
-        const activeTab = $('.tsa-tab.active');
-        renderTab(activeTab ? activeTab.dataset.tab : 'recommend');
+        updateSubTabs();
       }
     } else {
       p.classList.remove('active');
@@ -978,9 +1077,10 @@
     const body = $('#tsa-body');
     const key = GM_getValue('tsa_apikey', '');
     if (!key) {
-      renderTab('settings');
-      $$('.tsa-tab').forEach(t => t.classList.remove('active'));
-      $$('.tsa-tab').forEach(t => { if (t.dataset.tab === 'settings') t.classList.add('active'); });
+      currentSection = 'settings';
+      $$('#tsa-primary-tabs .tsa-tab').forEach(t => t.classList.remove('active'));
+      $$('#tsa-primary-tabs .tsa-tab').forEach(t => { if (t.dataset.section === 'settings') t.classList.add('active'); });
+      updateSubTabs();
       return;
     }
     body.innerHTML = '<div class="tsa-loading"><div class="tsa-spinner"></div>Fetching data…</div>';
@@ -988,8 +1088,7 @@
       const data = await fetchAllData();
       cachedAnalysis = analyzeStocks(data);
       lastUpdated = Date.now();
-      const activeTab = $('.tsa-tab.active');
-      renderTab(activeTab ? activeTab.dataset.tab : 'recommend');
+      updateSubTabs();
     } catch (e) {
       body.innerHTML = `<div class="tsa-empty"><div class="icon">⚠️</div>
         <strong style="color:#f87171;">${e.message}</strong><br>
@@ -997,17 +1096,7 @@
     }
   }
 
-  function renderTab(tab) {
-    const body = $('#tsa-body');
-    if (tab === 'settings') { renderSettings(body); return; }
-    if (tab === 'jobs') { renderJobs(body); return; }
-    if (!cachedAnalysis) { body.innerHTML = '<div class="tsa-loading"><div class="tsa-spinner"></div>Loading…</div>'; return; }
-    switch (tab) {
-      case 'recommend': renderRecommend(body); break;
-      case 'portfolio': renderPortfolio(body); break;
-      case 'all':       renderAll(body);       break;
-    }
-  }
+  // renderTab removed — now handled by renderCurrentView
 
   // ── Tab: Recommend ──
   function renderRecommend(body) {
@@ -1112,12 +1201,12 @@
   }
 
   // ── Tab: Jobs ──
-  function renderJobs(body) {
+  function renderJobs(body, jobView) {
     const apps = getApplications();
     const cache = getHiringCache();
     const hiringCompanies = cache.companies || [];
     const scanAge = cache.scannedAt ? timeAgo(cache.scannedAt) : 'never';
-    const jobView = GM_getValue('tsa_job_view', 'hiring');
+    jobView = jobView || 'hiring';
 
     let html = '';
 
@@ -1148,16 +1237,6 @@
         `;
       }
     }
-
-    // ── View toggle ──
-    html += `<div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;">
-      <div class="tsa-pills" style="margin:0;" id="tsa-job-view-pills">
-        <button class="tsa-pill${jobView === 'hiring' ? ' active' : ''}" data-jv="hiring">🟢 Hiring Now</button>
-        <button class="tsa-pill${jobView === 'city' ? ' active' : ''}" data-jv="city">🏛 City Jobs</button>
-        <button class="tsa-pill${jobView === 'specials' ? ' active' : ''}" data-jv="specials">⭐ Specials</button>
-        <button class="tsa-pill${jobView === 'all' ? ' active' : ''}" data-jv="all">All</button>
-      </div>
-    </div>`;
 
     if (jobView === 'hiring') {
       // ── Hiring Now view ──
@@ -1294,7 +1373,7 @@
 
     } else {
       // ── Specials / All Types view ──
-      const display = jobView === 'specials'
+      const display = (jobView === 'specials')
         ? COMPANY_TYPES.filter(c => c.pay === 'High' || c.special !== 'None known')
         : COMPANY_TYPES;
 
@@ -1332,10 +1411,10 @@
         scanBtn.disabled = true;
         try {
           await scanForHiringCompanies();
-          renderJobs(body);
+          renderJobs(body, jobView);
         } catch (e) {
           scanBtn.textContent = '✕ Error';
-          setTimeout(() => renderJobs(body), 1500);
+          setTimeout(() => renderJobs(body, jobView), 1500);
         }
       });
     }
@@ -1345,7 +1424,7 @@
       btn.addEventListener('click', () => {
         const idx = parseInt(btn.dataset.appIdx);
         const apps = getApplications();
-        if (apps[idx]) { apps[idx].status = btn.dataset.newStatus; saveApplications(apps); renderJobs(body); }
+        if (apps[idx]) { apps[idx].status = btn.dataset.newStatus; saveApplications(apps); renderJobs(body, jobView); }
       });
     });
 
@@ -1356,7 +1435,7 @@
         const apps = getApplications();
         apps.splice(idx, 1);
         saveApplications(apps);
-        renderJobs(body);
+        renderJobs(body, jobView);
       });
     });
 
@@ -1376,18 +1455,12 @@
             ts: now.getTime()
           });
           saveApplications(apps);
-          renderJobs(body);
+          renderJobs(body, jobView);
         } catch (e) {}
       });
     });
 
-    // View toggle
-    $$('#tsa-job-view-pills .tsa-pill').forEach(pill => {
-      pill.addEventListener('click', () => {
-        GM_setValue('tsa_job_view', pill.dataset.jv);
-        renderJobs(body);
-      });
-    });
+    // (view toggle now handled by sub-tabs)
   }
 
   // ── Job Scanner — fetches job listing pages to find hiring companies ──
@@ -1533,7 +1606,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v1.5.0<br>
+          <strong style="color:#ddd;">Tornkit</strong> v1.6.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
@@ -1564,8 +1637,9 @@
       const val = $('#tsa-key-input').value.trim();
       GM_setValue('tsa_apikey', val);
       if (val) {
-        $$('.tsa-tab').forEach(t => t.classList.remove('active'));
-        $$('.tsa-tab').forEach(t => { if (t.dataset.tab === 'recommend') t.classList.add('active'); });
+        currentSection = 'stocks';
+        $$('#tsa-primary-tabs .tsa-tab').forEach(t => t.classList.remove('active'));
+        $$('#tsa-primary-tabs .tsa-tab').forEach(t => { if (t.dataset.section === 'stocks') t.classList.add('active'); });
         loadData();
       }
     });
