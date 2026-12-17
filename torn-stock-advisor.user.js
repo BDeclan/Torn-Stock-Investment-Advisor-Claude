@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.2.2
+// @version      2.3.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -784,20 +784,26 @@
   }
 
   async function fetchAllData() {
-    const [stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation] = await Promise.all([
-      apiCall('torn', 'stocks'),
-      apiCall('user', 'stocks'),
-      apiCall('user', 'money'),
-      apiCall('user', 'workstats').catch(() => null),
-      apiCall('user', 'bars').catch(() => null),
-      apiCall('user', 'networth').catch(() => null),
-      apiCall('user', 'education').catch(() => null),
-      apiCall('user', 'cooldowns').catch(() => null),
-      apiCall('user', 'profile').catch(() => null),
-      apiCall('user', 'battlestats').catch(() => null),
-      apiCall('torn', 'education').catch(() => null),
+    // Combine into just 2 API calls instead of 11 to stay well under 100/min limit
+    const [userData, tornData] = await Promise.all([
+      apiCall('user', 'stocks,money,workstats,bars,networth,education,cooldowns,profile,battlestats'),
+      apiCall('torn', 'stocks,education'),
     ]);
-    return { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation };
+
+    // The combined response has all fields merged into one object
+    return {
+      stocksData: tornData,
+      userStocks: userData,
+      userMoney: userData,
+      userWorkStats: userData,
+      userBars: userData,
+      userNetworth: userData,
+      userEducation: userData,
+      userCooldowns: userData,
+      userProfile: userData,
+      userBattleStats: userData,
+      tornEducation: tornData,
+    };
   }
 
   // ── Analysis ──
@@ -1174,16 +1180,17 @@
     const key = GM_getValue('tsa_apikey', '');
     if (!key) return;
 
-    // Refresh bars every 60 seconds
+    // Refresh bars every 2 minutes (conserve API calls — limit is 100/min)
     bgRefreshInterval = setInterval(async () => {
       try {
-        const bars = await apiCall('user', 'bars');
+        const bars = await apiCall('user', 'bars,cooldowns');
         if (bars) {
           cachedBars = bars;
+          cachedCooldowns = bars;
           updateTimerBar();
         }
       } catch(e) {}
-    }, 60000);
+    }, 120000);
   }
 
   const SUB_TABS = {
