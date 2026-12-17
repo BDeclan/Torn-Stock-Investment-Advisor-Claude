@@ -782,7 +782,7 @@
   }
 
   async function fetchAllData() {
-    const [stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats] = await Promise.all([
+    const [stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation] = await Promise.all([
       apiCall('torn', 'stocks'),
       apiCall('user', 'stocks'),
       apiCall('user', 'money'),
@@ -793,13 +793,14 @@
       apiCall('user', 'cooldowns').catch(() => null),
       apiCall('user', 'profile').catch(() => null),
       apiCall('user', 'battlestats').catch(() => null),
+      apiCall('torn', 'education').catch(() => null),
     ]);
-    return { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats };
+    return { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation };
   }
 
   // ── Analysis ──
   function analyzeStocks(data) {
-    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats } = data;
+    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation } = data;
 
     // Cache work stats for Jobs tab
     if (userWorkStats) {
@@ -814,6 +815,7 @@
     cachedBars = userBars;
     cachedNetworth = userNetworth;
     cachedEducation = userEducation;
+    cachedTornEducation = tornEducation; // course name lookup
     cachedCooldowns = userCooldowns;
     cachedProfile = userProfile;
     cachedBattleStats = userBattleStats;
@@ -1044,6 +1046,7 @@
   let cachedBars = null;
   let cachedNetworth = null;
   let cachedEducation = null;
+  let cachedTornEducation = null; // course catalog from torn?selections=education
   let cachedCooldowns = null;
   let cachedProfile = null;
   let cachedBattleStats = null;
@@ -1712,51 +1715,89 @@
       return;
     }
 
+    // Build course name lookup from torn education catalog
+    // torn?selections=education returns { education: { "1": { name, description, duration, ... }, ... } }
+    const catalog = (cachedTornEducation && cachedTornEducation.education) ? cachedTornEducation.education : {};
+    function courseName(id) {
+      const c = catalog[String(id)];
+      return c ? c.name : `Course #${id}`;
+    }
+    function courseInfo(id) {
+      return catalog[String(id)] || null;
+    }
+
     let html = '';
 
-    // Current education
-    if (edu.education_current) {
-      const cur = edu.education_current;
+    // Current education — v1 returns education_current as a numeric ID (or 0 if not studying)
+    const currentId = edu.education_current;
+    if (currentId && currentId > 0) {
+      const info = courseInfo(currentId);
+      const name = info ? info.name : `Course #${currentId}`;
+      const duration = info ? info.duration : 0; // seconds
+      const timeLeft = edu.education_timeleft || 0; // seconds
+
+      // Calculate progress
+      let progress = 0;
+      if (duration > 0 && timeLeft >= 0) {
+        progress = Math.max(0, Math.min(1, 1 - (timeLeft / duration)));
+      }
+
+      const daysLeft = Math.ceil(timeLeft / 86400);
+      const totalDays = duration > 0 ? Math.ceil(duration / 86400) : 0;
+
       html += `<div class="tsa-section">📖 Currently Studying</div>`;
       html += `<div class="tsa-stock featured">
-        <div class="tsa-stock-name">${cur.name || 'Unknown course'}</div>
-        <div class="tsa-benefit-text">${cur.tier_name || ''}</div>
-        <div class="tsa-meta">
-          <div class="tsa-meta-item"><span class="k">Duration</span><span class="v">${cur.duration ? Math.ceil(cur.duration / 86400) + ' days' : '—'}</span></div>
+        <div class="tsa-stock-name">${name}</div>
+        ${info && info.description ? `<div class="tsa-benefit-text" style="font-size:10px;color:${C.text3};margin-top:3px;">${info.description}</div>` : ''}
+        <div class="tsa-meta" style="margin-top:8px;">
+          <div class="tsa-meta-item"><span class="k">Duration</span><span class="v">${totalDays > 0 ? totalDays + ' days' : '—'}</span></div>
+          <div class="tsa-meta-item"><span class="k">Time left</span><span class="v amber">${daysLeft} day${daysLeft !== 1 ? 's' : ''}</span></div>
         </div>
-        ${cur.progress !== undefined ? `
-          <div class="tsa-prog-wrap">
-            <div class="tsa-prog"><div class="tsa-prog-fill" style="width:${(cur.progress * 100).toFixed(0)}%"></div></div>
-            <span class="tsa-prog-pct">${(cur.progress * 100).toFixed(0)}%</span>
-          </div>
-        ` : ''}
+        <div class="tsa-prog-wrap" style="margin-top:8px;">
+          <div class="tsa-prog"><div class="tsa-prog-fill" style="width:${(progress * 100).toFixed(0)}%"></div></div>
+          <span class="tsa-prog-pct">${(progress * 100).toFixed(0)}%</span>
+        </div>
+      </div>`;
+    } else if (edu.education_timeleft && edu.education_timeleft > 0) {
+      // Has timeleft but no current ID — still studying something
+      const daysLeft = Math.ceil(edu.education_timeleft / 86400);
+      html += `<div class="tsa-section">📖 Currently Studying</div>`;
+      html += `<div class="tsa-stock featured">
+        <div class="tsa-stock-name">Course in Progress</div>
+        <div class="tsa-meta">
+          <div class="tsa-meta-item"><span class="k">Time left</span><span class="v amber">${daysLeft} day${daysLeft !== 1 ? 's' : ''}</span></div>
+        </div>
       </div>`;
     }
 
     // Completed courses
-    if (edu.education_completed && edu.education_completed.length > 0) {
-      html += `<div class="tsa-section">✅ Completed (${edu.education_completed.length})</div>`;
-      for (const id of edu.education_completed.slice().reverse().slice(0, 20)) {
-        html += `<div style="font-size:11px;color:${C.text2};padding:3px 0;">Course #${id}</div>`;
+    const completed = edu.education_completed || [];
+    if (completed.length > 0) {
+      html += `<div class="tsa-section">✅ Completed (${completed.length})</div>`;
+      for (const id of completed.slice().reverse().slice(0, 20)) {
+        const info = courseInfo(id);
+        html += `<div class="tsa-stock" style="padding:6px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11px;font-weight:600;color:${C.text};">${courseName(id)}</span>
+            ${info && info.duration ? `<span style="font-size:10px;color:${C.text3};">${Math.ceil(info.duration / 86400)}d</span>` : ''}
+          </div>
+        </div>`;
       }
-      if (edu.education_completed.length > 20) {
-        html += `<div style="font-size:10px;color:${C.text3};margin-top:4px;">+ ${edu.education_completed.length - 20} more</div>`;
+      if (completed.length > 20) {
+        html += `<div style="font-size:10px;color:${C.text3};margin-top:4px;padding-left:12px;">+ ${completed.length - 20} more</div>`;
       }
     }
 
-    // Education tier info
-    if (edu.education_timeleft) {
-      const days = Math.ceil(edu.education_timeleft / 86400);
-      html += `<div class="tsa-section">⏱ Time Remaining</div>`;
-      html += `<div class="tsa-stat"><div class="label">Days left</div><div class="num amber">${days}</div></div>`;
-    }
-
-    if (!edu.education_current && (!edu.education_completed || edu.education_completed.length === 0)) {
+    if ((!currentId || currentId === 0) && completed.length === 0 && (!edu.education_timeleft || edu.education_timeleft === 0)) {
       html += `<div class="tsa-empty"><div class="icon">📚</div>
         No education in progress.<br>
         <a href="https://www.torn.com/page.php?sid=education" target="_blank" style="color:${C.link};text-decoration:none;">Start a course →</a>
       </div>`;
     }
+
+    html += `<div style="text-align:center;margin-top:12px;">
+      <a href="https://www.torn.com/page.php?sid=education" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Open Education →</a>
+    </div>`;
 
     body.innerHTML = html;
   }
