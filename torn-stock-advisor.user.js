@@ -1000,6 +1000,7 @@
         <button class="tsa-tab active" data-section="dashboard">Home</button>
         <button class="tsa-tab" data-section="stocks">Stocks</button>
         <button class="tsa-tab" data-section="jobs">Jobs</button>
+        <button class="tsa-tab" data-section="travel">Travel</button>
         <button class="tsa-tab" data-section="settings">Settings</button>
       </div>
       <div class="tsa-subtabs" id="tsa-sub-tabs"></div>
@@ -1196,6 +1197,10 @@
       { id: 'city',     label: 'City Jobs' },
       { id: 'tracked',  label: 'Tracked' },
     ],
+    travel: [
+      { id: 'planner',  label: 'Planner' },
+      { id: 'items',    label: 'All Items' },
+    ],
     settings: [],
   };
 
@@ -1230,6 +1235,15 @@
 
     if (currentSection === 'settings') {
       renderSettings(body);
+      return;
+    }
+
+    if (currentSection === 'travel') {
+      const sub = currentSubTab.travel || 'planner';
+      switch (sub) {
+        case 'planner': renderTravelPlanner(body); break;
+        case 'items':   renderTravelItems(body);   break;
+      }
       return;
     }
 
@@ -2460,6 +2474,221 @@
   }
 
   // ── Tab: Settings ──
+  // ── Travel Data ──
+  const DESTINATIONS = [
+    { name: 'Mexico',          city: 'Ciudad Juárez',  std: 24,  air: 17,  bct: 7,
+      items: [
+        { name: 'Jaguar Plushie', buy: 10000, sell: 14500 },
+        { name: 'Dahlia Flower',  buy: 300,   sell: 2000 },
+      ]},
+    { name: 'Cayman Islands',  city: 'George Town',    std: 33,  air: 23,  bct: 10,
+      items: [
+        { name: 'Stingray Plushie', buy: 400,  sell: 6200 },
+        { name: 'Banana Orchid',    buy: 4000, sell: 9600 },
+      ]},
+    { name: 'Canada',          city: 'Toronto',        std: 39,  air: 27,  bct: 12,
+      items: [
+        { name: 'Wolverine Plushie', buy: 30,  sell: 6400 },
+        { name: 'Crocus Flower',     buy: 600, sell: 5500 },
+      ]},
+    { name: 'Hawaii',          city: 'Honolulu',       std: 127, air: 89,  bct: 38,
+      items: [
+        { name: 'Orchid Flower', buy: 700, sell: 13800 },
+      ]},
+    { name: 'United Kingdom',  city: 'London',         std: 151, air: 106, bct: 45,
+      items: [
+        { name: 'Red Fox Plushie', buy: 1000, sell: 30900 },
+        { name: 'Nessie Plushie',  buy: 200,  sell: 29400 },
+        { name: 'Heather Flower',  buy: 5000, sell: 33500 },
+      ]},
+    { name: 'Argentina',       city: 'Buenos Aires',   std: 158, air: 111, bct: 47,
+      items: [
+        { name: 'Tear Gas',        buy: 15000, sell: 48000 },
+        { name: 'Monkey Plushie',  buy: 400,   sell: 31500 },
+        { name: 'Ceibo Flower',    buy: 500,   sell: 29500 },
+      ]},
+    { name: 'Switzerland',     city: 'Zurich',         std: 166, air: 116, bct: 50,
+      items: [
+        { name: 'Chamois Plushie',  buy: 400,   sell: 8400 },
+        { name: 'Flash Grenade',    buy: 12000, sell: 17200 },
+        { name: 'Edelweiss Flower', buy: 900,   sell: 2500 },
+      ]},
+    { name: 'Japan',           city: 'Tokyo',          std: 213, air: 149, bct: 64,
+      items: [
+        { name: 'Cherry Blossom', buy: 500, sell: 44000 },
+        { name: 'Glow Stick',     buy: 10,  sell: 28000 },
+      ]},
+    { name: 'China',           city: 'Beijing',        std: 229, air: 160, bct: 69,
+      items: [
+        { name: 'Panda Plushie', buy: 400,  sell: 47800 },
+        { name: 'Peony Flower',  buy: 5000, sell: 53000 },
+      ]},
+    { name: 'UAE',             city: 'Dubai',          std: 257, air: 180, bct: 77,
+      items: [
+        { name: 'Camel Plushie',    buy: 14000, sell: 66500 },
+        { name: 'Tribulus Omanese', buy: 6000,  sell: 51600 },
+      ]},
+    { name: 'South Africa',   city: 'Johannesburg',   std: 282, air: 197, bct: 85,
+      items: [
+        { name: 'Xanax',           buy: 750000, sell: 831000 },
+        { name: 'Smoke Grenade',   buy: 20000,  sell: 75500 },
+        { name: 'Lion Plushie',    buy: 400,    sell: 48100 },
+        { name: 'African Violet',  buy: 2000,   sell: 44500 },
+      ]},
+  ];
+
+  // ── Tab: Travel Planner ──
+  function renderTravelPlanner(body) {
+    const savedSlots = parseInt(GM_getValue('tsa_travel_slots', '5'));
+    const savedMode = GM_getValue('tsa_travel_mode', 'standard');
+
+    // Calculate best item per destination
+    const results = DESTINATIONS.map(dest => {
+      const travelMins = savedMode === 'bct' ? dest.bct : savedMode === 'airstrip' ? dest.air : dest.std;
+      const roundTrip = travelMins * 2;
+
+      // Best item = highest profit per slot
+      const bestItem = dest.items.reduce((best, item) => {
+        const profit = item.sell - item.buy;
+        return profit > (best ? best.sell - best.buy : 0) ? item : best;
+      }, null);
+
+      const profitPerItem = bestItem ? bestItem.sell - bestItem.buy : 0;
+      const totalProfit = profitPerItem * savedSlots;
+      const totalCost = bestItem ? bestItem.buy * savedSlots : 0;
+      const profitPerMin = roundTrip > 0 ? totalProfit / roundTrip : 0;
+      const profitPerHour = profitPerMin * 60;
+
+      return { dest, bestItem, profitPerItem, totalProfit, totalCost, roundTrip, profitPerHour };
+    }).sort((a, b) => b.profitPerHour - a.profitPerHour);
+
+    let html = '';
+
+    // Settings bar
+    html += `<div class="tsa-stock" style="padding:10px 12px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div>
+          <label style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;">Carry Slots</label>
+          <select class="tsa-input" id="tsa-travel-slots" style="padding:6px 8px;font-size:12px;margin-top:3px;appearance:auto;">
+            ${[5,7,8,9,10,15,19,25,29].map(n => `<option value="${n}" ${n === savedSlots ? 'selected' : ''}>${n} items</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;">Travel Mode</label>
+          <select class="tsa-input" id="tsa-travel-mode" style="padding:6px 8px;font-size:12px;margin-top:3px;appearance:auto;">
+            <option value="standard" ${savedMode === 'standard' ? 'selected' : ''}>Standard</option>
+            <option value="airstrip" ${savedMode === 'airstrip' ? 'selected' : ''}>Airstrip</option>
+            <option value="bct" ${savedMode === 'bct' ? 'selected' : ''}>Business Class</option>
+          </select>
+        </div>
+      </div>
+    </div>`;
+
+    // Top pick
+    if (results.length > 0) {
+      const top = results[0];
+      html += `<div class="tsa-section">🏆 Best Profit/Hour</div>`;
+      html += `<div class="tsa-stock featured" style="border-left:3px solid ${C.green};">
+        <div class="tsa-stock-head">
+          <div>
+            <div class="tsa-stock-name">${top.dest.name}</div>
+            <div class="tsa-stock-sub">${top.dest.city} · ${top.bestItem.name}</div>
+          </div>
+          <span class="tsa-status" style="background:${C.green}18;color:${C.green};">Top Pick</span>
+        </div>
+        <div class="tsa-meta">
+          <div class="tsa-meta-item"><span class="k">Round trip</span><span class="v">${Math.floor(top.roundTrip / 60)}h ${top.roundTrip % 60}m</span></div>
+          <div class="tsa-meta-item"><span class="k">Profit/item</span><span class="v green">${fmt(top.profitPerItem)}</span></div>
+          <div class="tsa-meta-item"><span class="k">Total profit (${savedSlots} slots)</span><span class="v green">${fmt(top.totalProfit)}</span></div>
+          <div class="tsa-meta-item"><span class="k">Cash needed</span><span class="v amber">${fmt(top.totalCost)}</span></div>
+          <div class="tsa-meta-item"><span class="k">Profit/hour</span><span class="v" style="color:${C.green};font-weight:700;">${fmt(Math.round(top.profitPerHour))}/hr</span></div>
+        </div>
+        <a href="https://www.torn.com/page.php?sid=travel" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;margin-top:6px;display:inline-block;">Go to Travel →</a>
+      </div>`;
+    }
+
+    // All destinations ranked
+    html += `<div class="tsa-section">📊 All Destinations (by $/hr)</div>`;
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (!r.bestItem) continue;
+      const isTop = i === 0;
+      html += `<div class="tsa-stock${isTop ? ' featured' : ''}" style="padding:8px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span style="font-size:12px;font-weight:600;color:${C.text};">${r.dest.name}</span>
+            <span style="font-size:9px;color:${C.text3};margin-left:6px;">${r.bestItem.name}</span>
+          </div>
+          <span style="font-size:12px;font-weight:700;color:${C.green};">${fmt(Math.round(r.profitPerHour))}/hr</span>
+        </div>
+        <div style="display:flex;gap:12px;margin-top:3px;font-size:10px;color:${C.text3};">
+          <span>🕐 ${Math.floor(r.roundTrip / 60)}h ${r.roundTrip % 60}m RT</span>
+          <span>💰 ${fmt(r.totalProfit)} total</span>
+          <span>💵 ${fmt(r.totalCost)} needed</span>
+        </div>
+      </div>`;
+    }
+
+    html += `<div style="font-size:10px;color:${C.text3};margin-top:10px;line-height:1.5;text-align:center;">
+      Sell prices are market averages and fluctuate. Profit shown uses the best single item per destination.
+    </div>`;
+
+    body.innerHTML = html;
+
+    // Events
+    const updateTravel = () => {
+      GM_setValue('tsa_travel_slots', $('#tsa-travel-slots')?.value || '5');
+      GM_setValue('tsa_travel_mode', $('#tsa-travel-mode')?.value || 'standard');
+      renderTravelPlanner(body);
+    };
+    $('#tsa-travel-slots')?.addEventListener('change', updateTravel);
+    $('#tsa-travel-mode')?.addEventListener('change', updateTravel);
+  }
+
+  // ── Tab: Travel All Items ──
+  function renderTravelItems(body) {
+    const savedMode = GM_getValue('tsa_travel_mode', 'standard');
+
+    // Flatten all items with destination info
+    const allItems = [];
+    for (const dest of DESTINATIONS) {
+      const travelMins = savedMode === 'bct' ? dest.bct : savedMode === 'airstrip' ? dest.air : dest.std;
+      for (const item of dest.items) {
+        const profit = item.sell - item.buy;
+        const profitPerMin = (travelMins * 2) > 0 ? profit / (travelMins * 2) : 0;
+        allItems.push({ ...item, dest: dest.name, profit, profitPerMin, roundTrip: travelMins * 2 });
+      }
+    }
+    allItems.sort((a, b) => b.profitPerMin - a.profitPerMin);
+
+    let html = `<div class="tsa-section">📦 All Travel Items (${allItems.length}) — sorted by $/min</div>`;
+
+    for (const item of allItems) {
+      const pctProfit = item.buy > 0 ? ((item.profit / item.buy) * 100).toFixed(0) : '∞';
+      html += `<div class="tsa-stock" style="padding:8px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span style="font-size:12px;font-weight:600;color:${C.text};">${item.name}</span>
+            <span style="font-size:9px;color:${C.text3};margin-left:6px;">${item.dest}</span>
+          </div>
+          <span style="font-size:11px;font-weight:700;color:${C.green};">${fmt(item.profit)}</span>
+        </div>
+        <div style="display:flex;gap:12px;margin-top:3px;font-size:10px;color:${C.text3};">
+          <span>Buy: ${fmt(item.buy)}</span>
+          <span>Sell: ${fmt(item.sell)}</span>
+          <span>+${pctProfit}%</span>
+          <span>${fmt(Math.round(item.profitPerMin * 60))}/hr</span>
+        </div>
+      </div>`;
+    }
+
+    html += `<div style="font-size:10px;color:${C.text3};margin-top:10px;line-height:1.5;text-align:center;">
+      Sell prices are item market averages and fluctuate daily. Travel mode: ${savedMode}.
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   function renderSettings(body) {
     const key = GM_getValue('tsa_apikey', '');
     body.innerHTML = `
