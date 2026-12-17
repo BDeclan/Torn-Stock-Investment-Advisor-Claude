@@ -3,7 +3,7 @@
 // @namespace    torn-stock-advisor-free
 // @version      1.2.0
 // @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
-// @author       BDStudios
+// @author       BDeclan
 // @match        https://www.torn.com/*
 // @grant        GM_getValue
 // @grant        GM_setValue
