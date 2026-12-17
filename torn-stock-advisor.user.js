@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stock-Investment-Advisor-Claude
 // @namespace    torn-stock-advisor-free
-// @version      1.3.0
+// @version      1.3.1
 // @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -580,12 +580,11 @@
     return `<span class="tsa-tier" style="background:${c}18;color:${c};">${bv.tier}</span>`;
   };
 
-  // ── API ──
-  async function apiCall(endpoint) {
+  // ── API (v1 — stable, well-documented) ──
+  async function apiCall(section, selections) {
     const key = GM_getValue('tsa_apikey', '');
     if (!key) throw new Error('NO_KEY');
-    const sep = endpoint.includes('?') ? '&' : '?';
-    const url = `https://api.torn.com/v2/${endpoint}${sep}key=${key}`;
+    const url = `https://api.torn.com/${section}/?selections=${selections}&key=${key}`;
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         method: 'GET',
@@ -604,9 +603,9 @@
 
   async function fetchAllData() {
     const [stocksData, userStocks, userMoney] = await Promise.all([
-      apiCall('torn/stocks'),
-      apiCall('user/stocks'),
-      apiCall('user/money'),
+      apiCall('torn', 'stocks'),
+      apiCall('user', 'stocks'),
+      apiCall('user', 'money'),
     ]);
     return { stocksData, userStocks, userMoney };
   }
@@ -614,15 +613,30 @@
   // ── Analysis ──
   function analyzeStocks(data) {
     const { stocksData, userStocks, userMoney } = data;
-    const stocks = stocksData.stocks || [];
-    const owned = {};
 
+    // v1 torn/stocks returns { stocks: { "1": {...}, "2": {...} } }
+    const stocksObj = stocksData.stocks || {};
+    const stocks = Object.values(stocksObj);
+
+    // v1 user/stocks returns { stocks: { "1": { stock_id, total_shares, transactions: {...} } } }
+    const owned = {};
     if (userStocks && userStocks.stocks) {
-      for (const pos of userStocks.stocks) {
-        const sid = pos.stock_id;
-        if (!owned[sid]) owned[sid] = { shares: 0, cost: 0 };
-        owned[sid].shares += pos.shares;
-        owned[sid].cost += pos.shares * pos.bought_price;
+      const userStocksObj = userStocks.stocks;
+      for (const [sid, stockData] of Object.entries(userStocksObj)) {
+        const id = parseInt(sid);
+        let totalShares = 0;
+        let totalCost = 0;
+        if (stockData.transactions) {
+          for (const tx of Object.values(stockData.transactions)) {
+            totalShares += tx.shares || 0;
+            totalCost += (tx.shares || 0) * (tx.bought_price || 0);
+          }
+        } else {
+          totalShares = stockData.total_shares || 0;
+        }
+        if (totalShares > 0) {
+          owned[id] = { shares: totalShares, cost: totalCost };
+        }
       }
     }
 
@@ -665,10 +679,13 @@
     const ownedBlocks = opportunities.filter(o => o.hasBlock).sort((a, b) => b.monthlyValue - a.monthlyValue);
     const unowned = opportunities.filter(o => !o.hasBlock).sort((a, b) => a.costToReach - b.costToReach);
 
+    // v1 user/money returns: money_onhand, city_bank: {amount}, cayman_bank, vault_amount, points
     const balance = {
-      wallet: userMoney.money || 0,
-      bank: userMoney.city_bank?.amount || 0,
-      cayman: userMoney.cayman_bank?.amount || 0,
+      wallet: userMoney.money_onhand || 0,
+      bank: (userMoney.city_bank && userMoney.city_bank.amount) || 0,
+      cayman: userMoney.cayman_bank || 0,
+      vault: userMoney.vault_amount || 0,
+      points: userMoney.points || 0,
     };
     balance.total = balance.wallet + balance.bank + balance.cayman;
 
@@ -989,7 +1006,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Stock Investment Advisor</strong> v1.3.0<br>
+          <strong style="color:#ddd;">Stock Investment Advisor</strong> v1.3.1<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
