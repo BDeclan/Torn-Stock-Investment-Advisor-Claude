@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stock-Investment-Advisor-Claude
 // @namespace    torn-stock-advisor-free
-// @version      1.4.0
+// @version      1.5.0
 // @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -107,6 +107,13 @@
     catch { return []; }
   }
   function saveApplications(apps) { GM_setValue('tsa_job_apps', JSON.stringify(apps)); }
+
+  // ── Hiring Cache (companies found with openings) ──
+  function getHiringCache() {
+    try { return JSON.parse(GM_getValue('tsa_hiring_cache', '{"companies":[],"scannedAt":0}')); }
+    catch { return { companies: [], scannedAt: 0 }; }
+  }
+  function saveHiringCache(data) { GM_setValue('tsa_hiring_cache', JSON.stringify(data)); }
 
   // Torn-native colors
   const C = {
@@ -335,9 +342,9 @@
     }
     .tsa-stock:hover {
       border-color: #4a4a4a;
+      transform: translateX(2px);
     }
     .tsa-stock.featured {
-      border-color: ${C.green};
       border-left: 3px solid ${C.green};
     }
     .tsa-stock-head {
@@ -1039,15 +1046,16 @@
   // ── Tab: Jobs ──
   function renderJobs(body) {
     const apps = getApplications();
-    const jobFilter = GM_getValue('tsa_job_filter', 'recommended');
-    const recommended = COMPANY_TYPES.filter(c => c.pay === 'High' || c.special !== 'None known');
-    const display = jobFilter === 'recommended' ? recommended : COMPANY_TYPES;
+    const cache = getHiringCache();
+    const hiringCompanies = cache.companies || [];
+    const scanAge = cache.scannedAt ? timeAgo(cache.scannedAt) : 'never';
+    const jobView = GM_getValue('tsa_job_view', 'hiring');
 
     let html = '';
 
-    // Active applications
+    // ── Active applications ──
     if (apps.length > 0) {
-      html += `<div class="tsa-section">📋 Your Applications (${apps.length})</div>`;
+      html += `<div class="tsa-section">📋 Applications (${apps.length})</div>`;
       for (let i = 0; i < apps.length; i++) {
         const a = apps[i];
         const statusColors = { Applied: C.amber, Messaged: C.link, Hired: C.green, Rejected: C.red, Waiting: C.text3 };
@@ -1055,124 +1063,124 @@
         html += `
           <div class="tsa-stock">
             <div class="tsa-stock-head">
-              <div class="tsa-stock-name">${a.company}</div>
+              <div>
+                <div class="tsa-stock-name">${a.company}</div>
+                <div style="font-size:10px;color:${C.text3};margin-top:2px;">${a.type || ''} ${a.date ? '· ' + a.date : ''}</div>
+              </div>
               <span class="tsa-status" style="background:${sc}18;color:${sc};">${a.status}</span>
             </div>
-            <div class="tsa-meta">
-              <div class="tsa-meta-item"><span class="k">Type</span><span class="v">${a.type || '—'}</span></div>
-              <div class="tsa-meta-item"><span class="k">Applied</span><span class="v">${a.date || '—'}</span></div>
-              ${a.notes ? `<div class="tsa-meta-item"><span class="k">Notes</span><span class="v">${a.notes}</span></div>` : ''}
-            </div>
-            <div style="display:flex;gap:4px;margin-top:8px;flex-wrap:wrap;">
+            ${a.notes ? `<div style="font-size:11px;color:${C.text2};margin:6px 0 2px;">${a.notes}</div>` : ''}
+            <div style="display:flex;gap:3px;margin-top:6px;flex-wrap:wrap;">
               ${['Messaged','Applied','Waiting','Hired','Rejected'].map(s =>
-                `<button class="tsa-pill${a.status === s ? ' active' : ''}" data-app-idx="${i}" data-new-status="${s}" style="font-size:10px;padding:3px 8px;">${s}</button>`
+                `<button class="tsa-pill${a.status === s ? ' active' : ''}" data-app-idx="${i}" data-new-status="${s}" style="font-size:9px;padding:3px 7px;">${s}</button>`
               ).join('')}
-              <button class="tsa-pill" data-app-del="${i}" style="font-size:10px;padding:3px 8px;color:${C.red};">✕ Remove</button>
+              <button class="tsa-pill" data-app-del="${i}" style="font-size:9px;padding:3px 7px;color:${C.red};margin-left:auto;">✕</button>
             </div>
           </div>
         `;
       }
     }
 
-    // Add application form
-    html += `<div class="tsa-section">➕ Track New Application</div>`;
-    html += `
-      <div class="tsa-stock">
-        <div style="display:grid;gap:8px;">
-          <div class="tsa-field" style="margin:0;">
-            <label>Company Name</label>
-            <input type="text" class="tsa-input" id="tsa-job-company" placeholder="e.g. Tom's Oil Rig" style="padding:8px 10px;font-size:12px;" />
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-            <div class="tsa-field" style="margin:0;">
-              <label>Company Type</label>
-              <select class="tsa-input" id="tsa-job-type" style="padding:8px 10px;font-size:12px;appearance:auto;">
-                <option value="">Select...</option>
-                ${COMPANY_TYPES.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}
-              </select>
-            </div>
-            <div class="tsa-field" style="margin:0;">
-              <label>Status</label>
-              <select class="tsa-input" id="tsa-job-status" style="padding:8px 10px;font-size:12px;appearance:auto;">
-                <option value="Messaged">Messaged</option>
-                <option value="Applied">Applied</option>
-                <option value="Waiting">Waiting</option>
-                <option value="Hired">Hired</option>
-              </select>
-            </div>
-          </div>
-          <div class="tsa-field" style="margin:0;">
-            <label>Notes (optional)</label>
-            <input type="text" class="tsa-input" id="tsa-job-notes" placeholder="e.g. Director said to apply Thursday" style="padding:8px 10px;font-size:12px;" />
-          </div>
-          <button class="tsa-btn" id="tsa-job-add" style="justify-self:start;">+ Add Application</button>
-        </div>
+    // ── View toggle ──
+    html += `<div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;">
+      <div class="tsa-pills" style="margin:0;" id="tsa-job-view-pills">
+        <button class="tsa-pill${jobView === 'hiring' ? ' active' : ''}" data-jv="hiring">🟢 Hiring Now</button>
+        <button class="tsa-pill${jobView === 'specials' ? ' active' : ''}" data-jv="specials">⭐ Best Specials</button>
+        <button class="tsa-pill${jobView === 'all' ? ' active' : ''}" data-jv="all">All Types</button>
       </div>
-    `;
-
-    // Company browser
-    html += `<div class="tsa-section">🏢 Browse Companies</div>`;
-    html += `<div class="tsa-pills" id="tsa-job-filter-pills">
-      <button class="tsa-pill${jobFilter === 'recommended' ? ' active' : ''}" data-jf="recommended">⭐ Best Specials</button>
-      <button class="tsa-pill${jobFilter === 'all' ? ' active' : ''}" data-jf="all">All Types</button>
     </div>`;
 
-    for (const c of display) {
-      const pc = PAY_COLORS[c.pay] || C.text3;
-      const hasSpecial = c.special !== 'None known';
-      html += `
-        <div class="tsa-stock${hasSpecial ? ' featured' : ''}">
-          <div class="tsa-stock-head">
-            <div class="tsa-stock-name">${c.name}</div>
-            <span class="tsa-status" style="background:${pc}18;color:${pc};">${c.pay} Pay</span>
-          </div>
-          <div class="tsa-meta">
-            <div class="tsa-meta-item"><span class="k">Job Special</span><span class="v${hasSpecial ? ' green' : ''}">${c.special}</span></div>
-            <div class="tsa-meta-item"><span class="k">Stat Focus</span><span class="v">${c.statFocus}</span></div>
-          </div>
-          <div style="margin-top:8px;">
-            <a href="https://www.torn.com/joblist.php#/p=corpinfo&type=${c.id}" target="_blank"
-               class="tsa-pill" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;color:${C.link};">
-              Browse Listings →
-            </a>
-          </div>
-        </div>
-      `;
-    }
+    if (jobView === 'hiring') {
+      // ── Hiring Now view ──
+      html += `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <span style="font-size:10px;color:${C.text3};">${hiringCompanies.length} companies found · scanned ${scanAge}</span>
+        <button class="tsa-pill active" id="tsa-scan-btn" style="font-size:10px;padding:4px 10px;">↻ Scan Now</button>
+      </div>`;
 
-    // Tips
-    html += `<div class="tsa-section">💡 Job Hunting Tips</div>`;
-    html += `
-      <div class="tsa-stock">
-        <div style="font-size:12px;color:${C.text2};line-height:1.6;">
-          <strong style="color:${C.text};">1.</strong> Pick a company type for its <strong style="color:${C.green};">Job Special</strong> — these are permanent perks.<br>
-          <strong style="color:${C.text};">2.</strong> Look for companies with "Hiring" in their name.<br>
-          <strong style="color:${C.text};">3.</strong> Message the director <em>before</em> applying — you can only have one active application.<br>
-          <strong style="color:${C.text};">4.</strong> Tell them your work stats (MAN/INT/END) in your message.<br>
-          <strong style="color:${C.text};">5.</strong> Higher-star companies (7-10★) give better stat gains and pay.
-        </div>
-      </div>
-    `;
+      if (hiringCompanies.length === 0) {
+        html += `
+          <div class="tsa-stock" style="text-align:center;padding:24px 16px;">
+            <div style="font-size:20px;margin-bottom:8px;">🔍</div>
+            <div style="font-size:13px;color:${C.text};font-weight:600;margin-bottom:6px;">No hiring data yet</div>
+            <div style="font-size:11px;color:${C.text3};line-height:1.5;margin-bottom:12px;">
+              Click <strong>Scan Now</strong> to search Torn's job listings.<br>
+              This checks each company type for open positions.
+            </div>
+          </div>
+        `;
+      } else {
+        const applied = new Set(apps.map(a => a.company.toLowerCase()));
+        for (const c of hiringCompanies) {
+          const isApplied = applied.has(c.name.toLowerCase());
+          const typeInfo = COMPANY_TYPES.find(t => t.name === c.type) || {};
+          const hasSpecial = typeInfo.special && typeInfo.special !== 'None known';
+          html += `
+            <div class="tsa-stock">
+              <div class="tsa-stock-head">
+                <div>
+                  <div class="tsa-stock-name">${c.name}</div>
+                  <div style="font-size:10px;color:${C.text3};margin-top:2px;">${c.type} · ${c.stars || '?'}★ · ${c.employees || '?'} employees</div>
+                </div>
+                ${isApplied
+                  ? `<span class="tsa-status owned">Applied</span>`
+                  : `<span class="tsa-status" style="background:${C.green}18;color:${C.green};">Hiring</span>`
+                }
+              </div>
+              ${hasSpecial ? `<div style="font-size:11px;color:${C.green};margin-bottom:4px;">★ ${typeInfo.special}</div>` : ''}
+              <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
+                <a href="https://www.torn.com/joblist.php#/p=corpinfo&ID=${c.id}" target="_blank"
+                   class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">View & Apply →</a>
+                ${!isApplied ? `<button class="tsa-pill" data-quick-apply='${JSON.stringify({company:c.name,type:c.type}).replace(/'/g,"&#39;")}' style="font-size:10px;padding:4px 10px;color:${C.amber};">+ Track</button>` : ''}
+              </div>
+            </div>
+          `;
+        }
+      }
+    } else {
+      // ── Specials / All Types view ──
+      const display = jobView === 'specials'
+        ? COMPANY_TYPES.filter(c => c.pay === 'High' || c.special !== 'None known')
+        : COMPANY_TYPES;
+
+      for (const c of display) {
+        const pc = PAY_COLORS[c.pay] || C.text3;
+        const hasSpecial = c.special !== 'None known';
+        html += `
+          <div class="tsa-stock${hasSpecial ? ' featured' : ''}">
+            <div class="tsa-stock-head">
+              <div class="tsa-stock-name">${c.name}</div>
+              <span class="tsa-status" style="background:${pc}18;color:${pc};">${c.pay} Pay</span>
+            </div>
+            <div class="tsa-meta">
+              <div class="tsa-meta-item"><span class="k">Job Special</span><span class="v${hasSpecial ? ' green' : ''}">${c.special}</span></div>
+              <div class="tsa-meta-item"><span class="k">Stat Focus</span><span class="v">${c.statFocus}</span></div>
+            </div>
+            <div style="margin-top:6px;">
+              <a href="https://www.torn.com/joblist.php#/p=corpinfo&type=${c.id}" target="_blank"
+                 class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Browse Listings →</a>
+            </div>
+          </div>
+        `;
+      }
+    }
 
     body.innerHTML = html;
 
-    // ── Event wiring ──
+    // ── Events ──
 
-    // Add application
-    const addBtn = $('#tsa-job-add');
-    if (addBtn) {
-      addBtn.addEventListener('click', () => {
-        const company = ($('#tsa-job-company') || {}).value?.trim();
-        if (!company) return;
-        const type = ($('#tsa-job-type') || {}).value || '';
-        const status = ($('#tsa-job-status') || {}).value || 'Messaged';
-        const notes = ($('#tsa-job-notes') || {}).value?.trim() || '';
-        const now = new Date();
-        const date = now.toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' });
-        const apps = getApplications();
-        apps.unshift({ company, type, status, date, notes, ts: now.getTime() });
-        saveApplications(apps);
-        renderJobs(body);
+    // Scan button
+    const scanBtn = $('#tsa-scan-btn');
+    if (scanBtn) {
+      scanBtn.addEventListener('click', async () => {
+        scanBtn.textContent = '⏳ Scanning...';
+        scanBtn.disabled = true;
+        try {
+          await scanForHiringCompanies();
+          renderJobs(body);
+        } catch (e) {
+          scanBtn.textContent = '✕ Error';
+          setTimeout(() => renderJobs(body), 1500);
+        }
       });
     }
 
@@ -1196,13 +1204,153 @@
       });
     });
 
-    // Filter pills
-    $$('#tsa-job-filter-pills .tsa-pill').forEach(pill => {
+    // Quick-track buttons
+    $$('[data-quick-apply]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        try {
+          const info = JSON.parse(btn.dataset.quickApply);
+          const apps = getApplications();
+          const now = new Date();
+          apps.unshift({
+            company: info.company,
+            type: info.type,
+            status: 'Messaged',
+            date: now.toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' }),
+            notes: '',
+            ts: now.getTime()
+          });
+          saveApplications(apps);
+          renderJobs(body);
+        } catch (e) {}
+      });
+    });
+
+    // View toggle
+    $$('#tsa-job-view-pills .tsa-pill').forEach(pill => {
       pill.addEventListener('click', () => {
-        GM_setValue('tsa_job_filter', pill.dataset.jf);
+        GM_setValue('tsa_job_view', pill.dataset.jv);
         renderJobs(body);
       });
     });
+  }
+
+  // ── Job Scanner — fetches job listing pages to find hiring companies ──
+  async function scanForHiringCompanies() {
+    const found = [];
+    // Scan company types that have good specials first, then others
+    const priorityTypes = COMPANY_TYPES.filter(c => c.special !== 'None known');
+    const otherTypes = COMPANY_TYPES.filter(c => c.special === 'None known');
+    const allTypes = [...priorityTypes, ...otherTypes];
+
+    // Fetch job listing pages — Torn's joblist uses an internal endpoint
+    // We fetch the joblist page content for each company type
+    for (const compType of allTypes) {
+      try {
+        // Torn's internal job listing endpoint
+        const resp = await fetch(`/page.php?sid=corpinfo&type=${compType.id}`, {
+          credentials: 'same-origin'
+        });
+        const html = await resp.text();
+
+        // Parse the HTML for company entries with hiring indicators
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, 'text/html');
+
+        // Look for company listings — Torn typically shows them in list items or divs
+        // with employee counts, star ratings, and hiring status
+        const links = doc.querySelectorAll('a[href*="joblist.php"], a[href*="corpinfo"]');
+        const textContent = html;
+
+        // Look for patterns like "X/Y employees" or hiring indicators
+        // Company names often appear as links with IDs
+        const companyPattern = /ID=(\d+)[^>]*>([^<]+)/g;
+        let match;
+        while ((match = companyPattern.exec(textContent)) !== null) {
+          const compId = match[1];
+          const compName = match[2].trim();
+          if (compName && compName.length > 1 && compName.length < 60) {
+            // Check for hiring indicators
+            const surroundingText = textContent.substring(
+              Math.max(0, match.index - 200),
+              Math.min(textContent.length, match.index + 300)
+            );
+            const hasOpenings = /hiring|position|available|join|recruit|open/i.test(surroundingText) ||
+                               /(\d+)\s*\/\s*(\d+)/.test(surroundingText);
+
+            // Extract star rating if present
+            const starMatch = surroundingText.match(/(\d+)\s*(?:star|★|\*)/i);
+            const empMatch = surroundingText.match(/(\d+)\s*\/\s*(\d+)\s*(?:emp|staff|worker)/i);
+
+            if (hasOpenings || compName.toLowerCase().includes('hiring')) {
+              found.push({
+                id: compId,
+                name: compName,
+                type: compType.name,
+                typeId: compType.id,
+                stars: starMatch ? starMatch[1] : '',
+                employees: empMatch ? `${empMatch[1]}/${empMatch[2]}` : '',
+                special: compType.special,
+              });
+            }
+          }
+        }
+
+        // Rate limit — don't hammer the server
+        await new Promise(r => setTimeout(r, 300));
+      } catch (e) {
+        // Skip failed types silently
+      }
+    }
+
+    // Deduplicate by company ID
+    const seen = new Set();
+    const unique = found.filter(c => {
+      if (seen.has(c.id)) return false;
+      seen.add(c.id);
+      return true;
+    });
+
+    saveHiringCache({ companies: unique, scannedAt: Date.now() });
+    return unique;
+  }
+
+  // ── Auto-detect applications on company pages ──
+  function setupApplicationWatcher() {
+    // Watch for the user visiting company/job pages and clicking Apply
+    if (!location.href.includes('torn.com')) return;
+
+    // Monitor DOM for application-related changes
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          const text = node.textContent || '';
+          // Detect successful application messages
+          if (/application\s+(has been\s+)?sent|successfully applied|application submitted/i.test(text)) {
+            // Try to extract company name from the page
+            const titleEl = document.querySelector('.company-name, [class*="company"] h1, [class*="corp"] h2');
+            const companyName = titleEl ? titleEl.textContent.trim() : '';
+            if (companyName) {
+              const apps = getApplications();
+              // Don't duplicate
+              if (!apps.some(a => a.company.toLowerCase() === companyName.toLowerCase() && Date.now() - a.ts < 86400000)) {
+                apps.unshift({
+                  company: companyName,
+                  type: '',
+                  status: 'Applied',
+                  date: new Date().toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' }),
+                  notes: 'Auto-detected',
+                  ts: Date.now()
+                });
+                saveApplications(apps);
+              }
+            }
+          }
+        }
+      }
+    });
+
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   // ── Tab: Settings ──
@@ -1229,7 +1377,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Torn Advisor</strong> v1.4.0<br>
+          <strong style="color:#ddd;">Torn Advisor</strong> v1.5.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
@@ -1276,6 +1424,7 @@
   function init() {
     if (document.getElementById('tsa-fab')) return;
     createUI();
+    setupApplicationWatcher();
   }
 
   if (document.readyState === 'loading') {
