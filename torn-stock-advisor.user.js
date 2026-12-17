@@ -1003,6 +1003,7 @@
         <button class="tsa-tab" data-section="stocks">Stocks</button>
         <button class="tsa-tab" data-section="jobs">Jobs</button>
         <button class="tsa-tab" data-section="travel">Travel</button>
+        <button class="tsa-tab" data-section="targets">Targets</button>
         <button class="tsa-tab" data-section="settings">Settings</button>
       </div>
       <div class="tsa-subtabs" id="tsa-sub-tabs"></div>
@@ -1204,6 +1205,10 @@
       { id: 'planner',  label: 'Planner' },
       { id: 'items',    label: 'All Items' },
     ],
+    targets: [
+      { id: 'recommended', label: 'For You' },
+      { id: 'all',         label: 'All Targets' },
+    ],
     settings: [],
   };
 
@@ -1247,6 +1252,12 @@
         case 'planner': renderTravelPlanner(body); break;
         case 'items':   renderTravelItems(body);   break;
       }
+      return;
+    }
+
+    if (currentSection === 'targets') {
+      const sub = currentSubTab.targets || 'recommended';
+      renderTargets(body, sub);
       return;
     }
 
@@ -2515,6 +2526,199 @@
   }
 
   // ── Tab: Settings ──
+  // ── Tab: Targets (Baldr's Levelling List) ──
+  let cachedTargets = null;
+  let targetsLoading = false;
+  const TARGETS_URLS = [
+    'https://oran.pw/baldrstargets/data.json',
+    'https://raw.githubusercontent.com/OranWeb/tc-baldrs-levelling-list/master/data.json',
+  ];
+
+  async function fetchTargets() {
+    if (cachedTargets) return cachedTargets;
+    if (targetsLoading) return null;
+    targetsLoading = true;
+    for (const url of TARGETS_URLS) {
+      try {
+        const data = await new Promise((resolve, reject) => {
+          GM_xmlhttpRequest({
+            method: 'GET', url, responseType: 'json',
+            onload: r => r.status === 200 ? resolve(r.response) : reject(r.status),
+            onerror: reject,
+          });
+        });
+        if (data && typeof data === 'object') {
+          cachedTargets = data;
+          targetsLoading = false;
+          return data;
+        }
+      } catch (_) { /* try next URL */ }
+    }
+    targetsLoading = false;
+    return null;
+  }
+
+  function parseStatNum(s) {
+    if (typeof s === 'number') return s;
+    return parseInt(String(s).replace(/,/g, ''), 10) || 0;
+  }
+
+  function flattenTargets(data) {
+    const all = [];
+    for (const [listName, entries] of Object.entries(data)) {
+      for (const e of entries) {
+        all.push({
+          name: e.name,
+          id: e.id,
+          level: parseStatNum(e.lvl),
+          total: parseStatNum(e.total),
+          str: parseStatNum(e.str),
+          def: parseStatNum(e.def),
+          spd: parseStatNum(e.spd),
+          dex: parseStatNum(e.dex),
+          list: listName,
+        });
+      }
+    }
+    return all;
+  }
+
+  async function renderTargets(body, sub) {
+    body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading targets…</div>`;
+
+    const data = await fetchTargets();
+    if (!data) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">🎯</div>
+        Could not load Baldr's target list.<br>
+        <span style="font-size:10px;color:${C.text3};">Check your connection and try again.</span>
+      </div>`;
+      return;
+    }
+
+    const all = flattenTargets(data);
+    const myTotal = cachedBattleStats
+      ? (cachedBattleStats.strength || 0) + (cachedBattleStats.defense || 0) + (cachedBattleStats.speed || 0) + (cachedBattleStats.dexterity || 0)
+      : 0;
+
+    let html = '';
+
+    if (sub === 'recommended') {
+      // Filter to targets your stats should beat (your total > 2x their total as safety margin)
+      const safetyRatio = 2.0;
+      const beatable = myTotal > 0
+        ? all.filter(t => myTotal >= t.total * safetyRatio).sort((a, b) => b.level - a.level)
+        : [];
+
+      // Your stats banner
+      html += `<div class="tsa-stock" style="border-left:3px solid ${C.link};padding:10px 14px;margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span style="font-size:12px;font-weight:700;color:${C.text};">Your Battle Stats</span>
+            <span style="font-size:10px;color:${C.text3};margin-left:6px;">(2x safety ratio)</span>
+          </div>
+          <span style="font-size:16px;font-weight:700;color:${C.link};">${myTotal > 0 ? myTotal.toLocaleString() : 'Unknown'}</span>
+        </div>
+        ${myTotal === 0 ? `<div style="font-size:10px;color:${C.amber};margin-top:4px;">⚠️ Battle stats not loaded. Make sure your API key has at least Limited access, then refresh.</div>` : ''}
+      </div>`;
+
+      if (myTotal === 0) {
+        html += `<div class="tsa-section">🎯 All Targets (${all.length})</div>`;
+        html += `<div style="font-size:10px;color:${C.text3};margin-bottom:6px;">Showing all targets — connect your API key with Limited+ access to filter by your stats.</div>`;
+        const show = all.sort((a, b) => b.level - a.level).slice(0, 50);
+        for (const t of show) {
+          html += targetCard(t, 0);
+        }
+        if (all.length > 50) html += `<div style="font-size:10px;color:${C.text3};text-align:center;margin-top:6px;">Switch to "All Targets" tab to see all ${all.length}.</div>`;
+      } else if (beatable.length === 0) {
+        html += `<div class="tsa-empty"><div class="icon">💪</div>
+          No easy targets found for your stats yet.<br>
+          <span style="font-size:10px;color:${C.text3};">Keep training! You need ~2x a target's total stats to safely beat them.</span>
+        </div>`;
+      } else {
+        // Group by XP value (higher level = more XP)
+        const highXP = beatable.filter(t => t.level >= 25);
+        const medXP = beatable.filter(t => t.level >= 15 && t.level < 25);
+        const lowXP = beatable.filter(t => t.level < 15);
+
+        if (highXP.length > 0) {
+          html += `<div class="tsa-section">⭐ High XP (Level 25+) — ${highXP.length} targets</div>`;
+          for (const t of highXP.slice(0, 20)) html += targetCard(t, myTotal);
+          if (highXP.length > 20) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${highXP.length - 20} more</div>`;
+        }
+        if (medXP.length > 0) {
+          html += `<div class="tsa-section">🎯 Medium XP (Level 15-24) — ${medXP.length} targets</div>`;
+          for (const t of medXP.slice(0, 15)) html += targetCard(t, myTotal);
+          if (medXP.length > 15) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${medXP.length - 15} more</div>`;
+        }
+        if (lowXP.length > 0) {
+          html += `<div class="tsa-section">📋 Low XP (Under 15) — ${lowXP.length} targets</div>`;
+          for (const t of lowXP.slice(0, 10)) html += targetCard(t, myTotal);
+          if (lowXP.length > 10) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${lowXP.length - 10} more</div>`;
+        }
+
+        html += `<div style="font-size:11px;color:${C.text};text-align:center;margin-top:12px;font-weight:600;">${beatable.length} targets you can beat</div>`;
+      }
+    } else {
+      // All targets view
+      const sorted = all.sort((a, b) => b.level - a.level);
+
+      // Group by list
+      const listNames = Object.keys(data);
+      html += `<div class="tsa-stock" style="padding:8px 12px;margin-bottom:6px;">
+        <div style="font-size:10px;color:${C.text3};line-height:1.5;">
+          <strong style="color:${C.text};">${all.length} targets</strong> across ${listNames.length} lists.
+          XP is based on target level, not their stats. Attack & leave in street for max XP.
+        </div>
+      </div>`;
+
+      for (const listName of listNames) {
+        const entries = flattenTargets({ [listName]: data[listName] });
+        entries.sort((a, b) => b.level - a.level);
+        html += `<div class="tsa-section">${listName} (${entries.length})</div>`;
+        for (const t of entries) {
+          html += targetCard(t, myTotal);
+        }
+      }
+    }
+
+    html += `<div style="font-size:9px;color:${C.text3};margin-top:12px;line-height:1.5;text-align:center;">
+      Target data from <a href="https://oran.pw/baldrstargets/" target="_blank" style="color:${C.link};">Baldr's Levelling List</a>.
+      Maintained by Baldr [1847600] & Oran [1778676]. Attack & leave for max XP.
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
+  function targetCard(t, myTotal) {
+    const ratio = myTotal > 0 && t.total > 0 ? (myTotal / t.total) : 0;
+    let diffColor = C.text3;
+    let diffLabel = '';
+    if (ratio >= 10) { diffColor = C.green; diffLabel = 'Easy'; }
+    else if (ratio >= 5) { diffColor = C.green; diffLabel = 'Safe'; }
+    else if (ratio >= 2) { diffColor = C.amber; diffLabel = 'Beatable'; }
+    else if (ratio > 0) { diffColor = C.red; diffLabel = 'Risky'; }
+
+    return `<div class="tsa-stock" style="padding:8px 12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <a href="https://www.torn.com/profiles.php?XID=${t.id}" target="_blank" style="font-size:12px;font-weight:600;color:${C.link};text-decoration:none;">${t.name}</a>
+          <span style="font-size:10px;color:${C.text3};margin-left:6px;">Lv ${t.level}</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          ${diffLabel ? `<span class="tsa-status" style="background:${diffColor}18;color:${diffColor};font-size:9px;">${diffLabel}</span>` : ''}
+          <a href="https://www.torn.com/loader.php?sid=attack&user2ID=${t.id}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.red};font-size:9px;padding:2px 8px;">Attack</a>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:4px;font-size:10px;">
+        <span style="color:${C.text3};">Total: <strong style="color:${C.text};">${t.total.toLocaleString()}</strong></span>
+        <span style="color:${C.red};">S:${t.str.toLocaleString()}</span>
+        <span style="color:${C.link};">D:${t.def.toLocaleString()}</span>
+        <span style="color:${C.green};">Sp:${t.spd.toLocaleString()}</span>
+        <span style="color:${C.amber};">Dx:${t.dex.toLocaleString()}</span>
+      </div>
+    </div>`;
+  }
+
   // ── Travel Data ──
   const DESTINATIONS = [
     { name: 'Mexico',          city: 'Ciudad Juárez',  std: 24,  air: 17,  bct: 7,
