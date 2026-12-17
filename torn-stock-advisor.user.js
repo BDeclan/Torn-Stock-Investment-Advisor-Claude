@@ -1241,8 +1241,11 @@
     if (jobView === 'hiring') {
       // ── Hiring Now view ──
       html += `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:10px;color:${C.text3};">${hiringCompanies.length} companies found · scanned ${scanAge}</span>
-        <button class="tsa-pill active" id="tsa-scan-btn" style="font-size:10px;padding:4px 10px;">↻ Scan Now</button>
+        <span style="font-size:10px;color:${C.text3};">${hiringCompanies.length} found · ${scanAge}</span>
+        <div style="display:flex;gap:4px;">
+          ${hiringCompanies.length > 0 ? `<button class="tsa-pill" id="tsa-clear-jobs" style="font-size:10px;padding:4px 8px;color:${C.red};">Clear</button>` : ''}
+          <button class="tsa-pill active" id="tsa-scan-btn" style="font-size:10px;padding:4px 10px;">↻ Scan Now</button>
+        </div>
       </div>`;
 
       if (hiringCompanies.length === 0) {
@@ -1251,8 +1254,11 @@
             <div style="font-size:20px;margin-bottom:8px;">🔍</div>
             <div style="font-size:13px;color:${C.text};font-weight:600;margin-bottom:6px;">No hiring data yet</div>
             <div style="font-size:11px;color:${C.text3};line-height:1.5;margin-bottom:12px;">
-              Click <strong>Scan Now</strong> to search Torn's job listings.<br>
-              This checks each company type for open positions.
+              Two ways to find hiring companies:<br><br>
+              <strong style="color:${C.text};">1. Auto-collect</strong> — Browse the
+              <a href="https://www.torn.com/joblist.php" target="_blank" style="color:${C.link};text-decoration:none;">Job Listing</a>
+              page and Tornkit will automatically capture any hiring companies you see.<br><br>
+              <strong style="color:${C.text};">2. Scan Now</strong> — Click the button above to scan in the background.
             </div>
           </div>
         `;
@@ -1267,7 +1273,7 @@
               <div class="tsa-stock-head">
                 <div>
                   <div class="tsa-stock-name">${c.name}</div>
-                  <div style="font-size:10px;color:${C.text3};margin-top:2px;">${c.type} · ${c.stars || '?'}★ · ${c.employees || '?'} employees</div>
+                  <div style="font-size:10px;color:${C.text3};margin-top:2px;">${c.type ? c.type + ' · ' : ''}${c.stars ? c.stars + '★ · ' : ''}${c.employees || ''}${c.slots ? ' · ' + c.slots + ' slot' + (c.slots > 1 ? 's' : '') + ' open' : ''}</div>
                 </div>
                 ${isApplied
                   ? `<span class="tsa-status owned">Applied</span>`
@@ -1419,6 +1425,15 @@
       });
     }
 
+    // Clear jobs cache
+    const clearBtn = $('#tsa-clear-jobs');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        saveHiringCache({ companies: [], scannedAt: 0 });
+        renderJobs(body, jobView);
+      });
+    }
+
     // Status change buttons
     $$('[data-app-idx][data-new-status]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1463,89 +1478,231 @@
     // (view toggle now handled by sub-tabs)
   }
 
-  // ── Job Scanner — fetches job listing pages to find hiring companies ──
-  async function scanForHiringCompanies() {
+  // ── Job Scanner — reads live DOM on joblist pages ──
+
+  // Passive background scanner: watches the joblist page DOM as the user browses
+  function setupJobPageScanner() {
+    const isJobPage = location.href.includes('joblist.php') || location.href.includes('page.php?sid=joblist');
+    if (!isJobPage) return;
+
+    // Scan whenever new content loads on the page
+    const observer = new MutationObserver(() => {
+      scanPageDOM();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    // Initial scan after page loads
+    setTimeout(scanPageDOM, 2000);
+  }
+
+  function scanPageDOM() {
     const found = [];
-    // Scan company types that have good specials first, then others
-    const priorityTypes = COMPANY_TYPES.filter(c => c.special !== 'None known');
-    const otherTypes = COMPANY_TYPES.filter(c => c.special === 'None known');
-    const allTypes = [...priorityTypes, ...otherTypes];
+    // Torn's job listing shows companies in various container formats
+    // Look for elements that contain company info: links with IDs, employee counts, etc.
+    const allElements = document.querySelectorAll('a[href*="ID="], a[href*="corpinfo"], [class*="company"], [class*="job-list"] li, .company-wrap, .job-list-item, ul.company-list li');
 
-    // Fetch job listing pages — Torn's joblist uses an internal endpoint
-    // We fetch the joblist page content for each company type
-    for (const compType of allTypes) {
-      try {
-        // Torn's internal job listing endpoint
-        const resp = await fetch(`/page.php?sid=corpinfo&type=${compType.id}`, {
-          credentials: 'same-origin'
+    allElements.forEach(el => {
+      const link = el.querySelector ? el.querySelector('a[href*="ID="]') || el.closest('a[href*="ID="]') : null;
+      const href = link ? link.href : (el.href || '');
+      const idMatch = href.match(/ID=(\d+)/);
+      if (!idMatch) return;
+
+      const id = idMatch[1];
+      const text = el.textContent || '';
+      const name = link ? link.textContent.trim() : '';
+      if (!name || name.length < 2 || name.length > 80) return;
+
+      // Try to extract employee count (e.g. "7/10" or "Employees: 7/10")
+      const empMatch = text.match(/(\d+)\s*\/\s*(\d+)/);
+      const current = empMatch ? parseInt(empMatch[1]) : null;
+      const max = empMatch ? parseInt(empMatch[2]) : null;
+      const hasSlots = (current !== null && max !== null && current < max);
+
+      // Look for star rating
+      const starMatch = text.match(/(\d+)\s*(?:star|★)/i);
+
+      // Detect hiring indicators
+      const isHiring = hasSlots ||
+        /hiring|recruit|position\s*available|join\s*us|we.re\s*hiring|looking\s*for/i.test(text) ||
+        name.toLowerCase().includes('hiring');
+
+      if (isHiring || hasSlots) {
+        found.push({
+          id,
+          name: name.replace(/\s*\(hiring\)/i, '').trim(),
+          type: '', // We'll try to detect from page context
+          typeId: 0,
+          stars: starMatch ? starMatch[1] : '',
+          employees: empMatch ? `${current}/${max}` : '',
+          slots: (current !== null && max !== null) ? (max - current) : null,
         });
-        const html = await resp.text();
+      }
+    });
 
-        // Parse the HTML for company entries with hiring indicators
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(html, 'text/html');
+    // Also scan by text pattern — broader catch
+    const bodyHTML = document.body.innerHTML;
+    const idPattern = /href="[^"]*(?:joblist\.php[^"]*ID=|corpinfo[^"]*ID=)(\d+)[^"]*"[^>]*>([^<]{2,60})</g;
+    let m;
+    while ((m = idPattern.exec(bodyHTML)) !== null) {
+      const id = m[1];
+      const name = m[2].trim();
+      if (found.some(f => f.id === id)) continue;
 
-        // Look for company listings — Torn typically shows them in list items or divs
-        // with employee counts, star ratings, and hiring status
-        const links = doc.querySelectorAll('a[href*="joblist.php"], a[href*="corpinfo"]');
-        const textContent = html;
+      // Check surrounding context for hiring signals
+      const start = Math.max(0, m.index - 300);
+      const end = Math.min(bodyHTML.length, m.index + 400);
+      const context = bodyHTML.substring(start, end);
 
-        // Look for patterns like "X/Y employees" or hiring indicators
-        // Company names often appear as links with IDs
-        const companyPattern = /ID=(\d+)[^>]*>([^<]+)/g;
-        let match;
-        while ((match = companyPattern.exec(textContent)) !== null) {
-          const compId = match[1];
-          const compName = match[2].trim();
-          if (compName && compName.length > 1 && compName.length < 60) {
-            // Check for hiring indicators
-            const surroundingText = textContent.substring(
-              Math.max(0, match.index - 200),
-              Math.min(textContent.length, match.index + 300)
-            );
-            const hasOpenings = /hiring|position|available|join|recruit|open/i.test(surroundingText) ||
-                               /(\d+)\s*\/\s*(\d+)/.test(surroundingText);
+      const empMatch = context.match(/(\d+)\s*\/\s*(\d+)/);
+      const current = empMatch ? parseInt(empMatch[1]) : null;
+      const max = empMatch ? parseInt(empMatch[2]) : null;
+      const hasSlots = current !== null && max !== null && current < max;
 
-            // Extract star rating if present
-            const starMatch = surroundingText.match(/(\d+)\s*(?:star|★|\*)/i);
-            const empMatch = surroundingText.match(/(\d+)\s*\/\s*(\d+)\s*(?:emp|staff|worker)/i);
-
-            if (hasOpenings || compName.toLowerCase().includes('hiring')) {
-              found.push({
-                id: compId,
-                name: compName,
-                type: compType.name,
-                typeId: compType.id,
-                stars: starMatch ? starMatch[1] : '',
-                employees: empMatch ? `${empMatch[1]}/${empMatch[2]}` : '',
-                special: compType.special,
-              });
-            }
-          }
-        }
-
-        // Rate limit — don't hammer the server
-        await new Promise(r => setTimeout(r, 300));
-      } catch (e) {
-        // Skip failed types silently
+      if (hasSlots || /hiring/i.test(name) || /hiring|recruit|available/i.test(context)) {
+        found.push({
+          id,
+          name: name.replace(/\s*\(hiring\)/i, '').trim(),
+          type: '',
+          typeId: 0,
+          stars: '',
+          employees: empMatch ? `${current}/${max}` : '',
+          slots: hasSlots ? (max - current) : null,
+        });
       }
     }
 
-    // Deduplicate by company ID
-    const seen = new Set();
-    const unique = found.filter(c => {
-      if (seen.has(c.id)) return false;
-      seen.add(c.id);
-      return true;
-    });
+    if (found.length > 0) {
+      // Merge with existing cache (don't lose old finds)
+      const cache = getHiringCache();
+      const existing = cache.companies || [];
+      const existingIds = new Set(existing.map(c => c.id));
 
-    saveHiringCache({ companies: unique, scannedAt: Date.now() });
-    return unique;
+      for (const c of found) {
+        if (!existingIds.has(c.id)) {
+          existing.push(c);
+          existingIds.add(c.id);
+        } else {
+          // Update existing entry with fresh data
+          const idx = existing.findIndex(e => e.id === c.id);
+          if (idx >= 0) existing[idx] = { ...existing[idx], ...c };
+        }
+      }
+
+      saveHiringCache({ companies: existing, scannedAt: Date.now() });
+    }
+  }
+
+  // Active scan: navigates to joblist page in background iframe (doesn't leave current page)
+  async function scanForHiringCompanies() {
+    return new Promise((resolve) => {
+      // Create a hidden iframe to load the job listing page
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;top:-100px;left:-100px;';
+      iframe.src = 'https://www.torn.com/joblist.php';
+      document.body.appendChild(iframe);
+
+      let scanAttempts = 0;
+      const maxAttempts = 15;
+
+      const tryScanning = () => {
+        scanAttempts++;
+        try {
+          const doc = iframe.contentDocument || iframe.contentWindow.document;
+          const found = [];
+
+          // Scan the iframe's DOM for company listings
+          const links = doc.querySelectorAll('a[href*="ID="]');
+          links.forEach(link => {
+            const href = link.href || '';
+            const idMatch = href.match(/ID=(\d+)/);
+            if (!idMatch) return;
+
+            const id = idMatch[1];
+            const name = link.textContent.trim();
+            if (!name || name.length < 2 || name.length > 80) return;
+
+            // Check parent/sibling elements for employee counts
+            const container = link.closest('li, tr, div, .company-wrap') || link.parentElement;
+            const containerText = container ? container.textContent : '';
+            const empMatch = containerText.match(/(\d+)\s*\/\s*(\d+)/);
+            const current = empMatch ? parseInt(empMatch[1]) : null;
+            const max = empMatch ? parseInt(empMatch[2]) : null;
+            const hasSlots = current !== null && max !== null && current < max;
+
+            if (hasSlots || /hiring/i.test(name) || /hiring|recruit/i.test(containerText)) {
+              found.push({
+                id,
+                name: name.replace(/\s*\(hiring\)/i, '').trim(),
+                type: '',
+                typeId: 0,
+                stars: '',
+                employees: empMatch ? `${current}/${max}` : '',
+                slots: hasSlots ? (max - current) : null,
+              });
+            }
+          });
+
+          if (found.length > 0) {
+            // Deduplicate
+            const seen = new Set();
+            const unique = found.filter(c => {
+              if (seen.has(c.id)) return false;
+              seen.add(c.id);
+              return true;
+            });
+
+            const cache = getHiringCache();
+            const existing = cache.companies || [];
+            const existingIds = new Set(existing.map(c => c.id));
+
+            for (const c of unique) {
+              if (!existingIds.has(c.id)) {
+                existing.push(c);
+                existingIds.add(c.id);
+              }
+            }
+
+            saveHiringCache({ companies: existing, scannedAt: Date.now() });
+            iframe.remove();
+            resolve(existing);
+            return;
+          }
+
+          if (scanAttempts < maxAttempts) {
+            setTimeout(tryScanning, 1500);
+          } else {
+            // Couldn't find anything via iframe
+            iframe.remove();
+            saveHiringCache({ companies: getHiringCache().companies || [], scannedAt: Date.now() });
+            resolve([]);
+          }
+        } catch (e) {
+          // Cross-origin or loading issues
+          if (scanAttempts < maxAttempts) {
+            setTimeout(tryScanning, 1500);
+          } else {
+            iframe.remove();
+            resolve([]);
+          }
+        }
+      };
+
+      iframe.addEventListener('load', () => {
+        setTimeout(tryScanning, 2000); // Wait for dynamic content
+      });
+
+      // Timeout safety
+      setTimeout(() => {
+        if (iframe.parentElement) {
+          iframe.remove();
+          resolve(getHiringCache().companies || []);
+        }
+      }, 30000);
+    });
   }
 
   // ── Auto-detect applications on company pages ──
   function setupApplicationWatcher() {
-    // Watch for the user visiting company/job pages and clicking Apply
     if (!location.href.includes('torn.com')) return;
 
     // Monitor DOM for application-related changes
@@ -1554,14 +1711,11 @@
         for (const node of m.addedNodes) {
           if (node.nodeType !== 1) continue;
           const text = node.textContent || '';
-          // Detect successful application messages
           if (/application\s+(has been\s+)?sent|successfully applied|application submitted/i.test(text)) {
-            // Try to extract company name from the page
-            const titleEl = document.querySelector('.company-name, [class*="company"] h1, [class*="corp"] h2');
+            const titleEl = document.querySelector('.company-name, [class*="company"] h1, [class*="corp"] h2, .title-black');
             const companyName = titleEl ? titleEl.textContent.trim() : '';
             if (companyName) {
               const apps = getApplications();
-              // Don't duplicate
               if (!apps.some(a => a.company.toLowerCase() === companyName.toLowerCase() && Date.now() - a.ts < 86400000)) {
                 apps.unshift({
                   company: companyName,
@@ -1578,7 +1732,6 @@
         }
       }
     });
-
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
@@ -1655,6 +1808,7 @@
     if (document.getElementById('tsa-fab')) return;
     createUI();
     setupApplicationWatcher();
+    setupJobPageScanner();
   }
 
   if (document.readyState === 'loading') {
