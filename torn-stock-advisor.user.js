@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.3.0
+// @version      2.4.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -1196,6 +1196,8 @@
   const SUB_TABS = {
     dashboard: [
       { id: 'overview',   label: 'Overview' },
+      { id: 'networth',   label: 'Networth' },
+      { id: 'gym',        label: 'Gym' },
       { id: 'crimes',     label: 'Crimes' },
       { id: 'education',  label: 'Education' },
     ],
@@ -1284,6 +1286,8 @@
       const sub = currentSubTab.dashboard || 'overview';
       switch (sub) {
         case 'overview':  renderDashboard(body); break;
+        case 'networth':  renderNetworthChart(body); break;
+        case 'gym':       renderGymAdvisor(body); break;
         case 'crimes':    renderCrimes(body); break;
         case 'education': renderEducation(body); break;
       }
@@ -1611,9 +1615,277 @@
 
     html += `</div>`;
 
+    // ── Cooldown Timers ──
+    if (cachedCooldowns) {
+      const cd = cachedCooldowns;
+      const cdItems = [
+        { label: 'Drug',    secs: cd.drug || 0,     icon: '💊' },
+        { label: 'Medical', secs: cd.medical || 0,   icon: '🏥' },
+        { label: 'Booster', secs: cd.booster || 0,   icon: '⚡' },
+      ].filter(c => c.secs > 0);
+
+      if (cdItems.length > 0) {
+        html += `<div class="tsa-section">⏳ Cooldowns</div>`;
+        html += `<div style="display:flex;gap:4px;">`;
+        for (const c of cdItems) {
+          const hrs = Math.floor(c.secs / 3600);
+          const mins = Math.floor((c.secs % 3600) / 60);
+          const str = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+          html += `<div style="flex:1;background:${C.bg2};border:1px solid ${C.border};border-radius:6px;padding:8px;text-align:center;">
+            <div style="font-size:14px;">${c.icon}</div>
+            <div style="font-size:10px;font-weight:600;color:${C.amber};margin-top:2px;">${str}</div>
+            <div style="font-size:8px;color:${C.text3};margin-top:1px;">${c.label}</div>
+          </div>`;
+        }
+        html += `</div>`;
+      }
+    }
+
+    // ── Revive Links (show when in hospital) ──
+    if (cachedBars && cachedBars.hospital_timestamp && cachedBars.hospital_timestamp > Math.floor(Date.now() / 1000)) {
+      const secsLeft = cachedBars.hospital_timestamp - Math.floor(Date.now() / 1000);
+      const mins = Math.ceil(secsLeft / 60);
+      html += `<div class="tsa-section">🏥 In Hospital (${mins}m left)</div>`;
+      html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+        <a href="https://www.torn.com/forums.php#/p=forums&f=14" target="_blank" style="text-decoration:none;background:${C.bg2};border:1px solid ${C.border};border-radius:6px;padding:8px;text-align:center;">
+          <div style="font-size:12px;">💉</div>
+          <div style="font-size:9px;font-weight:600;color:${C.link};margin-top:2px;">Revive Forum</div>
+        </a>
+        <a href="https://www.torn.com/profiles.php?XID=4" target="_blank" style="text-decoration:none;background:${C.bg2};border:1px solid ${C.border};border-radius:6px;padding:8px;text-align:center;">
+          <div style="font-size:12px;">🏨</div>
+          <div style="font-size:9px;font-weight:600;color:${C.link};margin-top:2px;">Self-Revive</div>
+        </a>
+      </div>`;
+    }
+
     if (lastUpdated) {
       html += `<div style="text-align:center;font-size:9px;color:${C.text3};margin-top:10px;">Updated ${timeAgo(lastUpdated)}</div>`;
     }
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Networth Chart ──
+  function renderNetworthChart(body) {
+    const nwHistory = getNetworthHistory();
+
+    let html = '';
+
+    if (nwHistory.length < 2) {
+      html += `<div class="tsa-empty"><div class="icon">📊</div>
+        Not enough data yet. Networth is logged once per day.<br>
+        <span style="font-size:10px;color:${C.text3};">Check back in a few days for a chart.</span>
+      </div>`;
+      body.innerHTML = html;
+      return;
+    }
+
+    // Calculate total networth for each day
+    const entries = nwHistory.map(h => {
+      const nw = h.nw || {};
+      const total = (nw.pending || 0) + (nw.wallet || 0) + (nw.bank || 0) + (nw.points || 0) +
+        (nw.cayman || 0) + (nw.vault || 0) + (nw.piggybank || 0) + (nw.items || 0) +
+        (nw.displaycase || 0) + (nw.bazaar || 0) + (nw.itemmarket || 0) + (nw.properties || 0) +
+        (nw.stockmarket || 0) + (nw.auctionhouse || 0) + (nw.company || 0) +
+        (nw.bookie || 0) + (nw.enlistedcars || 0) + (nw.loan || 0) + (nw.unpaidfees || 0);
+      return { date: h.date, total, nw };
+    });
+
+    const totals = entries.map(e => e.total);
+    const maxV = Math.max(...totals);
+    const minV = Math.min(...totals);
+    const latest = entries[entries.length - 1];
+    const first = entries[0];
+    const change = latest.total - first.total;
+    const changePct = first.total > 0 ? ((change / first.total) * 100).toFixed(1) : 0;
+
+    // Header stats
+    html += `<div class="tsa-stock" style="border-left:3px solid ${change >= 0 ? C.green : C.red};padding:12px 14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;">Current Networth</div>
+          <div style="font-size:20px;font-weight:700;color:${C.text};margin-top:2px;">${fmt(latest.total)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:12px;font-weight:700;color:${change >= 0 ? C.green : C.red};">${change >= 0 ? '▲' : '▼'} ${fmt(Math.abs(change))}</div>
+          <div style="font-size:10px;color:${C.text3};">${Math.abs(changePct)}% over ${entries.length} days</div>
+        </div>
+      </div>
+    </div>`;
+
+    // SVG chart
+    const chartW = 360;
+    const chartH = 100;
+    const range = maxV - minV || 1;
+    const points = entries.map((e, i) => {
+      const x = (i / (entries.length - 1)) * chartW;
+      const y = chartH - ((e.total - minV) / range) * (chartH - 10) - 5;
+      return `${x},${y}`;
+    }).join(' ');
+
+    html += `<div class="tsa-stock" style="padding:12px;">
+      <svg width="100%" viewBox="0 0 ${chartW} ${chartH + 20}" style="display:block;">
+        <defs>
+          <linearGradient id="nw-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${C.green}" stop-opacity="0.3"/>
+            <stop offset="100%" stop-color="${C.green}" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        <polygon points="0,${chartH + 5} ${points} ${chartW},${chartH + 5}" fill="url(#nw-grad)"/>
+        <polyline points="${points}" fill="none" stroke="${C.green}" stroke-width="2" stroke-linejoin="round"/>
+        <text x="0" y="${chartH + 16}" fill="${C.text3}" font-size="8">${entries[0].date}</text>
+        <text x="${chartW}" y="${chartH + 16}" fill="${C.text3}" font-size="8" text-anchor="end">${entries[entries.length - 1].date}</text>
+        <text x="0" y="8" fill="${C.text3}" font-size="8">${fmt(maxV)}</text>
+        <text x="0" y="${chartH}" fill="${C.text3}" font-size="8">${fmt(minV)}</text>
+      </svg>
+    </div>`;
+
+    // Breakdown of latest networth
+    if (latest.nw) {
+      const nw = latest.nw;
+      const categories = [
+        { label: 'Cash',       val: (nw.wallet || 0), color: C.green },
+        { label: 'Bank',       val: (nw.bank || 0) + (nw.cayman || 0), color: C.link },
+        { label: 'Stocks',     val: nw.stockmarket || 0, color: C.amber },
+        { label: 'Items',      val: (nw.items || 0) + (nw.bazaar || 0) + (nw.displaycase || 0), color: C.text },
+        { label: 'Properties', val: nw.properties || 0, color: '#a855f7' },
+        { label: 'Company',    val: nw.company || 0, color: '#ec4899' },
+        { label: 'Points',     val: nw.points || 0, color: '#06b6d4' },
+        { label: 'Other',      val: (nw.vault || 0) + (nw.piggybank || 0) + (nw.auctionhouse || 0) + (nw.enlistedcars || 0) + (nw.bookie || 0), color: C.text3 },
+      ].filter(c => c.val > 0).sort((a, b) => b.val - a.val);
+
+      html += `<div class="tsa-section">📊 Breakdown</div>`;
+      for (const cat of categories) {
+        const pct = latest.total > 0 ? (cat.val / latest.total * 100).toFixed(1) : 0;
+        html += `<div class="tsa-stock" style="padding:6px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11px;font-weight:600;color:${cat.color};">${cat.label}</span>
+            <div>
+              <span style="font-size:11px;font-weight:600;color:${C.text};">${fmt(cat.val)}</span>
+              <span style="font-size:9px;color:${C.text3};margin-left:4px;">${pct}%</span>
+            </div>
+          </div>
+          <div style="height:3px;background:${C.bg};border-radius:2px;margin-top:3px;overflow:hidden;">
+            <div style="height:100%;width:${pct}%;background:${cat.color};border-radius:2px;"></div>
+          </div>
+        </div>`;
+      }
+    }
+
+    // Daily changes (last 7 days)
+    if (entries.length >= 2) {
+      html += `<div class="tsa-section">📈 Daily Changes</div>`;
+      const recent = entries.slice(-8);
+      for (let i = 1; i < recent.length; i++) {
+        const diff = recent[i].total - recent[i - 1].total;
+        const pct = recent[i - 1].total > 0 ? ((diff / recent[i - 1].total) * 100).toFixed(2) : 0;
+        html += `<div class="tsa-stock" style="padding:5px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:10px;color:${C.text3};">${recent[i].date}</span>
+            <span style="font-size:11px;font-weight:600;color:${diff >= 0 ? C.green : C.red};">${diff >= 0 ? '+' : ''}${fmt(diff)} (${pct}%)</span>
+          </div>
+        </div>`;
+      }
+    }
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Gym Advisor ──
+  function renderGymAdvisor(body) {
+    const bs = cachedBattleStats;
+    if (!bs || (!bs.strength && !bs.defense)) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">🏋️</div>
+        Battle stats not available. Make sure your API key has Limited access.
+      </div>`;
+      return;
+    }
+
+    const stats = [
+      { key: 'strength',  label: 'Strength',  short: 'STR', val: bs.strength || 0,  color: C.red },
+      { key: 'defense',   label: 'Defense',    short: 'DEF', val: bs.defense || 0,   color: C.link },
+      { key: 'speed',     label: 'Speed',      short: 'SPD', val: bs.speed || 0,     color: C.green },
+      { key: 'dexterity', label: 'Dexterity',  short: 'DEX', val: bs.dexterity || 0, color: C.amber },
+    ];
+    const total = stats.reduce((s, x) => s + x.val, 0);
+    const avg = total / 4;
+    const max = Math.max(...stats.map(s => s.val));
+    const min = Math.min(...stats.map(s => s.val));
+    const imbalanceRatio = min > 0 ? (max / min) : 999;
+
+    let html = '';
+
+    // Balance overview
+    const balanceLevel = imbalanceRatio <= 1.5 ? 'Well Balanced' : imbalanceRatio <= 3 ? 'Slightly Unbalanced' : imbalanceRatio <= 5 ? 'Unbalanced' : 'Very Unbalanced';
+    const balanceColor = imbalanceRatio <= 1.5 ? C.green : imbalanceRatio <= 3 ? C.amber : C.red;
+
+    html += `<div class="tsa-stock" style="border-left:3px solid ${balanceColor};padding:12px 14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;">Total Battle Stats</div>
+          <div style="font-size:20px;font-weight:700;color:${C.text};margin-top:2px;">${total.toLocaleString()}</div>
+        </div>
+        <span class="tsa-status" style="background:${balanceColor}18;color:${balanceColor};">${balanceLevel}</span>
+      </div>
+    </div>`;
+
+    // Stat bars
+    html += `<div class="tsa-section">📊 Stat Distribution</div>`;
+    for (const s of stats) {
+      const pct = max > 0 ? (s.val / max * 100).toFixed(0) : 0;
+      const share = total > 0 ? (s.val / total * 100).toFixed(1) : 25;
+      const deviation = avg > 0 ? (((s.val - avg) / avg) * 100).toFixed(0) : 0;
+
+      html += `<div class="tsa-stock" style="padding:8px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <div>
+            <span style="font-size:12px;font-weight:700;color:${s.color};">${s.short}</span>
+            <span style="font-size:10px;color:${C.text3};margin-left:6px;">${s.label}</span>
+          </div>
+          <div>
+            <span style="font-size:13px;font-weight:700;color:${C.text};">${s.val.toLocaleString()}</span>
+            <span style="font-size:9px;color:${C.text3};margin-left:4px;">${share}%</span>
+          </div>
+        </div>
+        <div style="height:6px;background:${C.bg};border-radius:3px;overflow:hidden;">
+          <div style="height:100%;width:${pct}%;background:${s.color};border-radius:3px;transition:width 0.3s;"></div>
+        </div>
+        <div style="font-size:9px;color:${parseInt(deviation) >= 0 ? C.green : C.red};margin-top:2px;">${parseInt(deviation) >= 0 ? '+' : ''}${deviation}% from average</div>
+      </div>`;
+    }
+
+    // Training recommendation
+    const weakest = [...stats].sort((a, b) => a.val - b.val)[0];
+    const strongest = [...stats].sort((a, b) => b.val - a.val)[0];
+
+    html += `<div class="tsa-section">💡 Training Advice</div>`;
+    html += `<div class="tsa-stock" style="padding:12px;">`;
+
+    if (imbalanceRatio <= 1.5) {
+      html += `<div style="font-size:12px;color:${C.green};font-weight:600;">✓ Your stats are well balanced!</div>
+        <div style="font-size:11px;color:${C.text3};margin-top:4px;">Keep training evenly, or focus on the stat that benefits your play style most.</div>`;
+    } else {
+      html += `<div style="font-size:12px;color:${C.amber};font-weight:600;">Train ${weakest.label} to balance out</div>
+        <div style="font-size:11px;color:${C.text3};margin-top:4px;">
+          Your <strong style="color:${weakest.color};">${weakest.short}</strong> (${weakest.val.toLocaleString()}) is significantly lower than your
+          <strong style="color:${strongest.color};">${strongest.short}</strong> (${strongest.val.toLocaleString()}).
+          A ${(imbalanceRatio).toFixed(1)}x gap can hurt in fights — balanced stats perform better overall.
+        </div>`;
+    }
+
+    // Stat roles explained
+    html += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid ${C.border};font-size:10px;color:${C.text3};line-height:1.6;">
+      <strong style="color:${C.red};">STR</strong> → Damage dealt &nbsp;·&nbsp;
+      <strong style="color:${C.link};">DEF</strong> → Damage taken &nbsp;·&nbsp;
+      <strong style="color:${C.green};">SPD</strong> → Hit chance &nbsp;·&nbsp;
+      <strong style="color:${C.amber};">DEX</strong> → Dodge chance
+    </div>`;
+
+    html += `</div>`;
+
+    html += `<div style="text-align:center;margin-top:10px;">
+      <a href="https://www.torn.com/gym.php" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Open Gym →</a>
+    </div>`;
 
     body.innerHTML = html;
   }
