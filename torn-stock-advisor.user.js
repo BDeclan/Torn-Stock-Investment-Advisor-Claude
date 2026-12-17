@@ -99,6 +99,63 @@
     { id: 39, name: 'Logistics Management',    special: '+10% travel speed',            statFocus: 'INT/END', pay: 'Medium', stars: '1-10' },
   ];
 
+  // ── City Jobs (Torn-employed, fixed stat requirements) ──
+  const CITY_JOBS = [
+    { name: 'Army', positions: [
+      { rank: 'Private',          man: 2,     int: 2,     end: 2 },
+      { rank: 'Corporal',         man: 50,    int: 15,    end: 20 },
+      { rank: 'Sergeant',         man: 120,   int: 35,    end: 50 },
+      { rank: 'Master Sergeant',  man: 325,   int: 60,    end: 115 },
+      { rank: 'Warrant Officer',  man: 700,   int: 160,   end: 300 },
+      { rank: 'Lieutenant',       man: 1300,  int: 360,   end: 595 },
+      { rank: 'Major',            man: 2550,  int: 490,   end: 900 },
+      { rank: 'Colonel',          man: 4150,  int: 600,   end: 1100 },
+      { rank: 'Brigadier',        man: 7500,  int: 1350,  end: 2530 },
+      { rank: 'General',          man: 10000, int: 2000,  end: 4000 },
+    ]},
+    { name: 'Grocer', positions: [
+      { rank: 'Bag Boy',          man: 2,     int: 2,     end: 2 },
+      { rank: 'Price Labeller',   man: 30,    int: 15,    end: 50 },
+      { rank: 'Cashier',          man: 50,    int: 35,    end: 120 },
+      { rank: 'Food Delivery',    man: 120,   int: 60,    end: 225 },
+      { rank: 'Manager',          man: 250,   int: 200,   end: 500 },
+    ]},
+    { name: 'Casino', positions: [
+      { rank: 'Dealer',              man: 2,    int: 2,    end: 2 },
+      { rank: 'Gaming Consultant',   man: 35,   int: 50,   end: 120 },
+      { rank: 'Marketing Manager',   man: 60,   int: 115,  end: 325 },
+      { rank: 'Revenue Manager',     man: 360,  int: 595,  end: 1300 },
+      { rank: 'Casino Manager',      man: 490,  int: 900,  end: 2550 },
+      { rank: 'Casino President',    man: 755,  int: 1100, end: 4150 },
+    ]},
+    { name: 'Medical', positions: [
+      { rank: 'Medical Student',  man: 0,     int: 300,   end: 0 },
+      { rank: 'Houseman',         man: 100,   int: 600,   end: 150 },
+      { rank: 'Senior Houseman',  man: 175,   int: 1000,  end: 275 },
+      { rank: 'GP',               man: 300,   int: 1500,  end: 500 },
+      { rank: 'Consultant',       man: 600,   int: 2500,  end: 1000 },
+      { rank: 'Surgeon',          man: 1300,  int: 5000,  end: 2000 },
+      { rank: 'Brain Surgeon',    man: 2600,  int: 10000, end: 4000 },
+    ]},
+    { name: 'Education', positions: [
+      { rank: 'Recess Supervisor',   man: 0,    int: 500,  end: 0 },
+      { rank: 'Substitute Teacher',  man: 300,  int: 750,  end: 500 },
+      { rank: 'Elementary Teacher',  man: 600,  int: 1000, end: 700 },
+      { rank: 'Secondary Teacher',   man: 1000, int: 1300, end: 1000 },
+      { rank: 'Professor',           man: 1500, int: 2000, end: 1500 },
+      { rank: 'Vice Principal',      man: 1500, int: 3000, end: 1500 },
+      { rank: 'Principal',           man: 1500, int: 5000, end: 1500 },
+    ]},
+    { name: 'Law', positions: [
+      { rank: 'Law Student',         man: 0,    int: 0,    end: 1500 },
+      { rank: 'Paralegal',           man: 1750, int: 2500, end: 5000 },
+      { rank: 'Probate Lawyer',      man: 2500, int: 5000, end: 7500 },
+      { rank: 'Trial Lawyer',        man: 3500, int: 6500, end: 7750 },
+      { rank: 'Circuit Court Judge', man: 4000, int: 7250, end: 10000 },
+      { rank: 'Federal Judge',       man: 6000, int: 9000, end: 15000 },
+    ]},
+  ];
+
   const PAY_COLORS = { High: '#7cc833', Medium: '#e8a62e', Low: '#666' };
 
   // ── Application Tracker ──
@@ -661,17 +718,27 @@
   }
 
   async function fetchAllData() {
-    const [stocksData, userStocks, userMoney] = await Promise.all([
+    const [stocksData, userStocks, userMoney, userWorkStats] = await Promise.all([
       apiCall('torn', 'stocks'),
       apiCall('user', 'stocks'),
       apiCall('user', 'money'),
+      apiCall('user', 'workstats').catch(() => null),
     ]);
-    return { stocksData, userStocks, userMoney };
+    return { stocksData, userStocks, userMoney, userWorkStats };
   }
 
   // ── Analysis ──
   function analyzeStocks(data) {
-    const { stocksData, userStocks, userMoney } = data;
+    const { stocksData, userStocks, userMoney, userWorkStats } = data;
+
+    // Cache work stats for Jobs tab
+    if (userWorkStats) {
+      cachedWorkStats = {
+        man: userWorkStats.manual_labor || 0,
+        int: userWorkStats.intelligence || 0,
+        end: userWorkStats.endurance || 0,
+      };
+    }
 
     // v1 torn/stocks returns { stocks: { "1": {...}, "2": {...} } }
     const stocksObj = stocksData.stocks || {};
@@ -877,6 +944,7 @@
   }
 
   let cachedAnalysis = null;
+  let cachedWorkStats = null;
   let lastUpdated = null;
 
   function togglePanel(show) {
@@ -1085,8 +1153,9 @@
     html += `<div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 8px;">
       <div class="tsa-pills" style="margin:0;" id="tsa-job-view-pills">
         <button class="tsa-pill${jobView === 'hiring' ? ' active' : ''}" data-jv="hiring">🟢 Hiring Now</button>
-        <button class="tsa-pill${jobView === 'specials' ? ' active' : ''}" data-jv="specials">⭐ Best Specials</button>
-        <button class="tsa-pill${jobView === 'all' ? ' active' : ''}" data-jv="all">All Types</button>
+        <button class="tsa-pill${jobView === 'city' ? ' active' : ''}" data-jv="city">🏛 City Jobs</button>
+        <button class="tsa-pill${jobView === 'specials' ? ' active' : ''}" data-jv="specials">⭐ Specials</button>
+        <button class="tsa-pill${jobView === 'all' ? ' active' : ''}" data-jv="all">All</button>
       </div>
     </div>`;
 
@@ -1136,6 +1205,93 @@
           `;
         }
       }
+    } else if (jobView === 'city') {
+      // ── City Jobs view ──
+      const ws = cachedWorkStats;
+
+      if (ws) {
+        html += `
+          <div class="tsa-stock" style="margin-bottom:12px;">
+            <div style="font-size:11px;font-weight:700;color:${C.text};margin-bottom:6px;">Your Work Stats</div>
+            <div style="display:flex;gap:12px;">
+              <div style="flex:1;text-align:center;padding:6px;background:${C.bg};border-radius:4px;">
+                <div style="font-size:9px;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;">MAN</div>
+                <div style="font-size:15px;font-weight:700;color:${C.amber};">${ws.man.toLocaleString()}</div>
+              </div>
+              <div style="flex:1;text-align:center;padding:6px;background:${C.bg};border-radius:4px;">
+                <div style="font-size:9px;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;">INT</div>
+                <div style="font-size:15px;font-weight:700;color:${C.link};">${ws.int.toLocaleString()}</div>
+              </div>
+              <div style="flex:1;text-align:center;padding:6px;background:${C.bg};border-radius:4px;">
+                <div style="font-size:9px;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;">END</div>
+                <div style="font-size:15px;font-weight:700;color:${C.green};">${ws.end.toLocaleString()}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        html += `<div class="tsa-stock" style="text-align:center;padding:12px;font-size:11px;color:${C.text3};">
+          Open the Picks tab first to load your work stats, or check your API key.
+        </div>`;
+      }
+
+      for (const job of CITY_JOBS) {
+        // Find highest qualifying position
+        let highestQualified = -1;
+        if (ws) {
+          for (let i = job.positions.length - 1; i >= 0; i--) {
+            const p = job.positions[i];
+            if (ws.man >= p.man && ws.int >= p.int && ws.end >= p.end) {
+              highestQualified = i;
+              break;
+            }
+          }
+        }
+
+        html += `<div class="tsa-stock">
+          <div class="tsa-stock-head">
+            <div class="tsa-stock-name">${job.name}</div>
+            ${ws ? (highestQualified >= 0
+              ? `<span class="tsa-status owned">Up to ${job.positions[highestQualified].rank}</span>`
+              : `<span class="tsa-status none">Not qualified</span>`)
+            : ''}
+          </div>
+          <div style="margin-top:4px;">`;
+
+        for (let i = 0; i < job.positions.length; i++) {
+          const p = job.positions[i];
+          const meetsMan = !ws || ws.man >= p.man;
+          const meetsInt = !ws || ws.int >= p.int;
+          const meetsEnd = !ws || ws.end >= p.end;
+          const meetsAll = meetsMan && meetsInt && meetsEnd;
+          const isCurrent = ws && i === highestQualified;
+
+          html += `
+            <div style="display:flex;align-items:center;gap:6px;padding:4px 0;${i > 0 ? 'border-top:1px solid ' + C.bg + ';' : ''}${isCurrent ? 'background:' + C.green + '10;margin:0 -8px;padding:4px 8px;border-radius:4px;' : ''}">
+              <span style="font-size:12px;width:14px;text-align:center;">${ws ? (meetsAll ? '✅' : '🔒') : '—'}</span>
+              <span style="flex:1;font-size:11px;font-weight:${isCurrent ? '700' : '500'};color:${meetsAll ? C.text : C.text3};">${p.rank}</span>
+              <span style="font-size:10px;font-weight:600;min-width:50px;text-align:right;color:${meetsMan ? C.green : C.red};">${p.man.toLocaleString()}</span>
+              <span style="font-size:10px;font-weight:600;min-width:50px;text-align:right;color:${meetsInt ? C.green : C.red};">${p.int.toLocaleString()}</span>
+              <span style="font-size:10px;font-weight:600;min-width:50px;text-align:right;color:${meetsEnd ? C.green : C.red};">${p.end.toLocaleString()}</span>
+            </div>
+          `;
+        }
+
+        // Column headers for the stat numbers
+        html += `</div>
+          <div style="display:flex;gap:6px;margin-top:4px;padding-top:4px;border-top:1px solid ${C.border};">
+            <span style="flex:1;"></span>
+            <span style="font-size:9px;color:${C.text3};min-width:50px;text-align:right;text-transform:uppercase;letter-spacing:0.5px;">MAN</span>
+            <span style="font-size:9px;color:${C.text3};min-width:50px;text-align:right;text-transform:uppercase;letter-spacing:0.5px;">INT</span>
+            <span style="font-size:9px;color:${C.text3};min-width:50px;text-align:right;text-transform:uppercase;letter-spacing:0.5px;">END</span>
+          </div>
+          <div style="margin-top:6px;">
+            <a href="https://www.torn.com/jobs.php" target="_blank"
+               class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Apply at City Hall →</a>
+          </div>
+        </div>`;
+      }
+
     } else {
       // ── Specials / All Types view ──
       const display = jobView === 'specials'
@@ -1377,7 +1533,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v1.5.1<br>
+          <strong style="color:#ddd;">Tornkit</strong> v1.5.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
