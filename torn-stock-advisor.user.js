@@ -1204,33 +1204,42 @@
     const cd = cachedCooldowns || {};
     const nwHistory = getNetworthHistory();
 
+    // Color palette for networth categories
+    const nwColors = ['#7cc833','#6cb5f9','#e8a62e','#d43333','#9b59b6','#1abc9c','#e67e22','#3498db','#e74c3c','#2ecc71','#f39c12','#8e44ad','#16a085'];
+
     let html = '';
 
-    // Player info
-    if (p.name) {
-      html += `<div class="tsa-stock" style="display:flex;align-items:center;gap:12px;">
-        <div style="width:40px;height:40px;border-radius:8px;background:${C.bg3};display:flex;align-items:center;justify-content:center;font-size:18px;">👤</div>
-        <div style="flex:1;">
-          <div style="font-size:14px;font-weight:700;color:${C.text};">${p.name} <span style="color:${C.text3};font-weight:400;">[${p.player_id || ''}]</span></div>
-          <div style="font-size:11px;color:${C.text3};">Level ${p.level || '?'} · ${p.rank || ''}</div>
-        </div>
-      </div>`;
-    }
+    // ── Player Card + Bars (combined) ──
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.green};padding:12px 14px;">`;
 
-    // Bars
+    // Top row: name + networth
+    const totalNW = nw.networth ? nw.networth.total || 0 : 0;
+    html += `<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;">
+      <div>
+        <div style="font-size:15px;font-weight:700;color:${C.text};">${p.name || 'Player'}</div>
+        <div style="font-size:10px;color:${C.text3};margin-top:1px;">Lvl ${p.level || '?'} · ${p.rank || ''}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:9px;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;">Networth</div>
+        <div style="font-size:16px;font-weight:700;color:${C.green};">${fmt(totalNW)}</div>
+      </div>
+    </div>`;
+
+    // Status bars - compact inline
     if (bars.energy || bars.nerve || bars.happy || bars.life) {
       const barData = [
-        { label: 'Energy', data: bars.energy, color: C.green },
-        { label: 'Nerve',  data: bars.nerve,  color: C.red },
-        { label: 'Happy',  data: bars.happy,  color: C.amber },
-        { label: 'Life',   data: bars.life,   color: C.link },
+        { label: 'E', full: 'Energy', data: bars.energy, color: C.green, link: '/gym.php' },
+        { label: 'N', full: 'Nerve',  data: bars.nerve,  color: '#d43333', link: '/crimes.php' },
+        { label: 'H', full: 'Happy',  data: bars.happy,  color: C.amber, link: '/item.php' },
+        { label: 'L', full: 'Life',   data: bars.life,   color: C.link, link: '/hospitalview.php' },
       ];
-      html += `<div class="tsa-section">⚡ Status Bars</div>`;
+      html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">`;
       for (const b of barData) {
         if (!b.data) continue;
         const cur = b.data.current || 0;
         const max = b.data.maximum || 1;
         const pctVal = Math.min((cur / max) * 100, 100);
+        const isFull = cur >= max;
         const fullAt = b.data.fulltime;
         let timerStr = '';
         if (fullAt && cur < max) {
@@ -1238,50 +1247,74 @@
           if (secsLeft > 0) {
             const mins = Math.floor(secsLeft / 60);
             const hrs = Math.floor(mins / 60);
-            timerStr = hrs > 0 ? `${hrs}h ${mins % 60}m` : `${mins}m`;
+            timerStr = hrs > 0 ? `${hrs}h${mins % 60}m` : `${mins}m`;
           }
         }
         html += `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-            <span style="font-size:11px;font-weight:600;color:${C.text3};width:50px;">${b.label}</span>
-            <div style="flex:1;height:6px;background:${C.bg};border-radius:3px;overflow:hidden;">
-              <div style="height:100%;width:${pctVal}%;background:${b.color};border-radius:3px;transition:width 0.5s;"></div>
+          <div style="background:${C.bg};border-radius:4px;padding:6px 8px;position:relative;overflow:hidden;">
+            <div style="position:absolute;top:0;left:0;bottom:0;width:${pctVal}%;background:${b.color}15;"></div>
+            <div style="position:relative;display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:10px;font-weight:700;color:${b.color};">${b.full}</span>
+              <span style="font-size:10px;font-weight:700;color:${isFull ? C.green : C.text};">${cur}/${max}${timerStr ? ` · ${timerStr}` : ''}</span>
             </div>
-            <span style="font-size:11px;font-weight:600;color:${C.text};min-width:55px;text-align:right;">${cur}/${max}</span>
-            ${timerStr ? `<span style="font-size:9px;color:${C.text3};min-width:40px;text-align:right;">${timerStr}</span>` : ''}
+            <div style="position:relative;height:3px;background:${C.bg2};border-radius:2px;margin-top:4px;overflow:hidden;">
+              <div style="height:100%;width:${pctVal}%;background:${b.color};border-radius:2px;"></div>
+            </div>
           </div>
         `;
       }
+      html += `</div>`;
     }
 
-    // Cooldowns
+    // Cooldowns inline (only if active)
     if (cd.drug || cd.medical || cd.booster) {
       const cdList = [
-        { label: 'Drug', secs: cd.drug || 0 },
-        { label: 'Medical', secs: cd.medical || 0 },
-        { label: 'Booster', secs: cd.booster || 0 },
+        { label: 'Drug', secs: cd.drug || 0, icon: '💊' },
+        { label: 'Medical', secs: cd.medical || 0, icon: '🏥' },
+        { label: 'Booster', secs: cd.booster || 0, icon: '⚡' },
       ].filter(c => c.secs > 0);
 
       if (cdList.length > 0) {
-        html += `<div class="tsa-section">⏱ Cooldowns</div>`;
+        html += `<div style="display:flex;gap:6px;margin-top:6px;">`;
         for (const c of cdList) {
           const mins = Math.floor(c.secs / 60);
           const hrs = Math.floor(mins / 60);
           const str = hrs > 0 ? `${hrs}h ${mins % 60}m` : `${mins}m`;
-          html += `<div class="tsa-meta-item"><span class="k">${c.label}</span><span class="v amber">${str}</span></div>`;
+          html += `<div style="flex:1;background:${C.bg};border-radius:4px;padding:4px 8px;display:flex;align-items:center;gap:4px;">
+            <span style="font-size:10px;">${c.icon}</span>
+            <span style="font-size:9px;color:${C.text3};">${c.label}</span>
+            <span style="font-size:10px;font-weight:600;color:${C.amber};margin-left:auto;">${str}</span>
+          </div>`;
         }
+        html += `</div>`;
       }
     }
 
-    // Networth breakdown
+    html += `</div>`; // End player card
+
+    // ── Quick Actions ──
+    html += `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:8px 0;">
+      ${[
+        { label: 'Gym',    icon: '🏋️', href: '/gym.php' },
+        { label: 'Crimes', icon: '🔪', href: '/crimes.php' },
+        { label: 'Travel', icon: '✈️', href: '/page.php?sid=travel' },
+        { label: 'Casino', icon: '🎰', href: '/casino.php' },
+      ].map(a => `<a href="${a.href}" target="_blank" style="text-decoration:none;background:${C.bg2};border:1px solid ${C.border};border-radius:6px;padding:8px 4px;text-align:center;transition:all 0.15s;">
+        <div style="font-size:16px;line-height:1;">${a.icon}</div>
+        <div style="font-size:9px;font-weight:600;color:${C.text3};margin-top:3px;">${a.label}</div>
+      </a>`).join('')}
+    </div>`;
+
+    // ── Networth Breakdown ──
     if (nw.networth) {
       const total = nw.networth.total || 0;
       const parts = [
-        { label: 'Cash on hand',  val: nw.networth.wallet || 0 },
+        { label: 'Points',        val: nw.networth.points || 0 },
+        { label: 'Cash',          val: nw.networth.wallet || 0 },
         { label: 'Bank',          val: nw.networth.bank || 0 },
-        { label: 'Stocks/Shares', val: nw.networth.stockmarket || 0 },
+        { label: 'Stocks',        val: nw.networth.stockmarket || 0 },
         { label: 'Items',         val: nw.networth.itemmarket || 0 },
-        { label: 'Display case',  val: nw.networth.displaycase || 0 },
+        { label: 'Display',       val: nw.networth.displaycase || 0 },
         { label: 'Bazaar',        val: nw.networth.bazaar || 0 },
         { label: 'Properties',    val: nw.networth.properties || 0 },
         { label: 'Company',       val: nw.networth.company || 0 },
@@ -1289,32 +1322,42 @@
         { label: 'Piggy bank',    val: nw.networth.piggybank || 0 },
         { label: 'Vault',         val: nw.networth.vault || 0 },
         { label: 'Cayman',        val: nw.networth.cayman || 0 },
-        { label: 'Points',        val: nw.networth.points || 0 },
       ].filter(p => p.val > 0).sort((a, b) => b.val - a.val);
 
-      html += `<div class="tsa-section">💰 Networth</div>`;
-      html += `<div class="tsa-stat" style="margin-bottom:8px;"><div class="label">Total Networth</div><div class="num green">${fmt(total)}</div></div>`;
+      html += `<div class="tsa-section">💰 Breakdown</div>`;
 
-      html += `<div class="tsa-stock">`;
-      for (const p of parts) {
-        const pct = total > 0 ? ((p.val / total) * 100).toFixed(1) : 0;
+      // Stacked bar
+      if (parts.length > 0 && total > 0) {
+        html += `<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;margin-bottom:8px;">`;
+        parts.forEach((p, i) => {
+          const w = (p.val / total) * 100;
+          if (w < 0.3) return;
+          html += `<div style="width:${w}%;background:${nwColors[i % nwColors.length]};min-width:2px;" title="${p.label}: ${fmt(p.val)}"></div>`;
+        });
+        html += `</div>`;
+      }
+
+      // List with coloured dots
+      html += `<div class="tsa-stock" style="padding:10px 12px;">`;
+      parts.forEach((p, i) => {
+        const pctStr = total > 0 ? ((p.val / total) * 100).toFixed(1) : '0';
         html += `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-            <span style="font-size:11px;color:${C.text3};width:90px;">${p.label}</span>
-            <div style="flex:1;height:4px;background:${C.bg};border-radius:2px;overflow:hidden;">
-              <div style="height:100%;width:${pct}%;background:${C.green};border-radius:2px;"></div>
-            </div>
-            <span style="font-size:11px;font-weight:600;color:${C.text};min-width:65px;text-align:right;">${fmt(p.val)}</span>
-            <span style="font-size:9px;color:${C.text3};min-width:35px;text-align:right;">${pct}%</span>
+          <div style="display:flex;align-items:center;gap:8px;padding:3px 0;${i > 0 ? 'border-top:1px solid ' + C.bg + ';' : ''}">
+            <div style="width:8px;height:8px;border-radius:50%;background:${nwColors[i % nwColors.length]};flex-shrink:0;"></div>
+            <span style="font-size:11px;color:${C.text2};flex:1;">${p.label}</span>
+            <span style="font-size:11px;font-weight:600;color:${C.text};min-width:60px;text-align:right;">${fmt(p.val)}</span>
+            <span style="font-size:9px;color:${C.text3};min-width:32px;text-align:right;">${pctStr}%</span>
           </div>
         `;
-      }
+      });
       html += `</div>`;
 
-      // Networth history chart (simple text sparkline)
+      // History
       if (nwHistory.length > 1) {
-        const vals = nwHistory.map(h => h.nw.total || h.nw);
-        const totalVals = vals.map(v => typeof v === 'object' ? (v.total || 0) : v);
+        const totalVals = nwHistory.map(h => {
+          const v = h.nw;
+          return typeof v === 'object' ? (v.total || 0) : v;
+        });
         const minV = Math.min(...totalVals);
         const maxV = Math.max(...totalVals);
         const range = maxV - minV || 1;
@@ -1323,46 +1366,71 @@
         const change = last - first;
         const changePct = first > 0 ? ((change / first) * 100).toFixed(1) : 0;
 
-        html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
-          <span style="font-size:10px;color:${C.text3};">Last ${nwHistory.length} days</span>
-          <span style="font-size:11px;font-weight:600;color:${change >= 0 ? C.green : C.red};">${change >= 0 ? '+' : ''}${fmt(change)} (${change >= 0 ? '+' : ''}${changePct}%)</span>
+        html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+          <span style="font-size:10px;color:${C.text3};">${nwHistory.length}d history</span>
+          <span style="font-size:11px;font-weight:600;color:${change >= 0 ? C.green : C.red};">${change >= 0 ? '▲' : '▼'} ${fmt(Math.abs(change))} (${Math.abs(changePct)}%)</span>
         </div>`;
 
-        // Simple bar chart
-        const barWidth = Math.max(2, Math.floor(340 / totalVals.length) - 1);
-        html += `<div style="display:flex;align-items:end;gap:1px;height:40px;margin-top:4px;">`;
+        const barWidth = Math.max(3, Math.floor(360 / totalVals.length) - 1);
+        html += `<div style="display:flex;align-items:end;gap:1px;height:36px;margin-top:4px;">`;
         for (let i = 0; i < totalVals.length; i++) {
-          const h = Math.max(2, ((totalVals[i] - minV) / range) * 36 + 4);
+          const h = Math.max(2, ((totalVals[i] - minV) / range) * 32 + 4);
           const isLast = i === totalVals.length - 1;
-          html += `<div style="width:${barWidth}px;height:${h}px;background:${isLast ? C.green : C.green + '60'};border-radius:1px;" title="${nwHistory[i].date}: ${fmt(totalVals[i])}"></div>`;
+          html += `<div style="width:${barWidth}px;height:${h}px;background:${isLast ? C.green : C.green + '50'};border-radius:1px;" title="${nwHistory[i].date}: ${fmt(totalVals[i])}"></div>`;
         }
         html += `</div>`;
       }
     }
 
-    // Work stats
+    // ── Stats Row: Work + Stocks combined ──
+    html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;">`;
+
+    // Work stats compact
     if (cachedWorkStats) {
       const ws = cachedWorkStats;
-      html += `<div class="tsa-section">💪 Work Stats</div>`;
-      html += `<div style="display:flex;gap:8px;">
-        <div class="tsa-stat" style="flex:1;"><div class="label">MAN</div><div class="num amber">${ws.man.toLocaleString()}</div></div>
-        <div class="tsa-stat" style="flex:1;"><div class="label">INT</div><div class="num blue">${ws.int.toLocaleString()}</div></div>
-        <div class="tsa-stat" style="flex:1;"><div class="label">END</div><div class="num green">${ws.end.toLocaleString()}</div></div>
+      html += `<div class="tsa-stock" style="padding:10px 12px;">
+        <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Work Stats</div>
+        <div style="display:flex;gap:4px;">
+          <div style="flex:1;text-align:center;">
+            <div style="font-size:14px;font-weight:700;color:${C.amber};">${ws.man.toLocaleString()}</div>
+            <div style="font-size:8px;color:${C.text3};">MAN</div>
+          </div>
+          <div style="width:1px;background:${C.border};"></div>
+          <div style="flex:1;text-align:center;">
+            <div style="font-size:14px;font-weight:700;color:${C.link};">${ws.int.toLocaleString()}</div>
+            <div style="font-size:8px;color:${C.text3};">INT</div>
+          </div>
+          <div style="width:1px;background:${C.border};"></div>
+          <div style="flex:1;text-align:center;">
+            <div style="font-size:14px;font-weight:700;color:${C.green};">${ws.end.toLocaleString()}</div>
+            <div style="font-size:8px;color:${C.text3};">END</div>
+          </div>
+        </div>
       </div>`;
     }
 
-    // Quick stock summary
+    // Stocks compact
     if (a) {
-      html += `<div class="tsa-section">📊 Stocks Summary</div>`;
-      html += `<div style="display:flex;gap:8px;">
-        <div class="tsa-stat" style="flex:1;"><div class="label">Benefits</div><div class="num green">${a.ownedBlocks.length}/${a.opportunities.length}</div></div>
-        <div class="tsa-stat" style="flex:1;"><div class="label">Portfolio</div><div class="num purple">${fmt(a.portfolioValue)}</div></div>
-        <div class="tsa-stat" style="flex:1;"><div class="label">Monthly</div><div class="num amber">${fmt(a.monthlyIncome)}</div></div>
+      html += `<div class="tsa-stock" style="padding:10px 12px;">
+        <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Stocks</div>
+        <div style="display:flex;gap:4px;">
+          <div style="flex:1;text-align:center;">
+            <div style="font-size:14px;font-weight:700;color:${C.green};">${a.ownedBlocks.length}/${a.opportunities.length}</div>
+            <div style="font-size:8px;color:${C.text3};">Benefits</div>
+          </div>
+          <div style="width:1px;background:${C.border};"></div>
+          <div style="flex:1;text-align:center;">
+            <div style="font-size:14px;font-weight:700;color:${C.text};">${fmt(a.portfolioValue)}</div>
+            <div style="font-size:8px;color:${C.text3};">Value</div>
+          </div>
+        </div>
       </div>`;
     }
+
+    html += `</div>`;
 
     if (lastUpdated) {
-      html += `<div style="text-align:center;font-size:9px;color:${C.text3};margin-top:12px;">Updated ${timeAgo(lastUpdated)}</div>`;
+      html += `<div style="text-align:center;font-size:9px;color:${C.text3};margin-top:10px;">Updated ${timeAgo(lastUpdated)}</div>`;
     }
 
     body.innerHTML = html;
