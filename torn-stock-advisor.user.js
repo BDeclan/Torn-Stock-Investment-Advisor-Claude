@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Torn Stock Investment Advisor (Free)
+// @name         Stock-Investment-Advisor-Claude
 // @namespace    torn-stock-advisor-free
 // @version      1.2.0
 // @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
