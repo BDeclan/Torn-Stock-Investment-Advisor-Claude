@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.0.0
+// @version      2.1.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
+// @grant        GM_notification
 // @connect      api.torn.com
 // @license      MIT
 // @updateURL    https://raw.githubusercontent.com/BDeclan/Torn-Stock-Investment-Advisor-Claude/main/torn-stock-advisor.user.js
@@ -781,7 +782,7 @@
   }
 
   async function fetchAllData() {
-    const [stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile] = await Promise.all([
+    const [stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats] = await Promise.all([
       apiCall('torn', 'stocks'),
       apiCall('user', 'stocks'),
       apiCall('user', 'money'),
@@ -791,13 +792,14 @@
       apiCall('user', 'education').catch(() => null),
       apiCall('user', 'cooldowns').catch(() => null),
       apiCall('user', 'profile').catch(() => null),
+      apiCall('user', 'battlestats').catch(() => null),
     ]);
-    return { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile };
+    return { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats };
   }
 
   // ── Analysis ──
   function analyzeStocks(data) {
-    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile } = data;
+    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats } = data;
 
     // Cache work stats for Jobs tab
     if (userWorkStats) {
@@ -814,6 +816,7 @@
     cachedEducation = userEducation;
     cachedCooldowns = userCooldowns;
     cachedProfile = userProfile;
+    cachedBattleStats = userBattleStats;
 
     // Log networth history
     if (userNetworth && userNetworth.networth) {
@@ -885,6 +888,12 @@
     const ownedBlocks = opportunities.filter(o => o.hasBlock).sort((a, b) => b.monthlyValue - a.monthlyValue);
     const unowned = opportunities.filter(o => !o.hasBlock).sort((a, b) => a.costToReach - b.costToReach);
 
+    // Log stock prices for sparklines
+    logStockPrices(opportunities);
+
+    // Check price alerts
+    checkStockAlerts(opportunities);
+
     // v1 user/money returns: money_onhand, city_bank: {amount}, cayman_bank, vault_amount, points
     const balance = {
       wallet: userMoney.money_onhand || 0,
@@ -922,7 +931,8 @@
     html += `<div class="tsa-benefit-text">${s.benefit}</div>`;
 
     html += `<div class="tsa-meta">`;
-    html += `<div class="tsa-meta-item"><span class="k">Price</span><span class="v">${fmt(s.price)}</span></div>`;
+    const priceHistory = getStockPriceHistory(s.acronym);
+    html += `<div class="tsa-meta-item"><span class="k">Price</span><span class="v" style="display:flex;align-items:center;gap:6px;">${priceHistory.length > 2 ? sparklineSVG(priceHistory, 50, 14) : ''}${fmt(s.price)}</span></div>`;
     html += `<div class="tsa-meta-item"><span class="k">Shares</span><span class="v">${s.have.toLocaleString()} / ${s.required.toLocaleString()}</span></div>`;
 
     if (s.hasBlock) {
@@ -1035,6 +1045,7 @@
   let cachedEducation = null;
   let cachedCooldowns = null;
   let cachedProfile = null;
+  let cachedBattleStats = null;
   let lastUpdated = null;
   let currentSection = 'dashboard';
   let currentSubTab = { dashboard: 'overview', stocks: 'recommend', jobs: 'find', settings: null };
@@ -1060,15 +1071,125 @@
     catch { return []; }
   }
 
+  // ── Stock Price History (sparklines) ──
+  function logStockPrices(stocks) {
+    try {
+      const history = JSON.parse(GM_getValue('tsa_stock_prices', '{}'));
+      const now = new Date().toISOString().slice(0, 13); // hourly granularity
+      for (const s of stocks) {
+        if (!s.price || !s.acronym) continue;
+        if (!history[s.acronym]) history[s.acronym] = [];
+        const arr = history[s.acronym];
+        // One entry per hour
+        if (arr.length > 0 && arr[arr.length - 1].t === now) {
+          arr[arr.length - 1].p = s.price;
+        } else {
+          arr.push({ t: now, p: s.price });
+        }
+        // Keep last 168 entries (~7 days hourly)
+        while (arr.length > 168) arr.shift();
+      }
+      GM_setValue('tsa_stock_prices', JSON.stringify(history));
+    } catch(e) {}
+  }
+  function getStockPriceHistory(acronym) {
+    try {
+      const history = JSON.parse(GM_getValue('tsa_stock_prices', '{}'));
+      return history[acronym] || [];
+    } catch { return []; }
+  }
+
+  // ── Stock Price Alerts ──
+  function getStockAlerts() {
+    try { return JSON.parse(GM_getValue('tsa_stock_alerts', '[]')); }
+    catch { return []; }
+  }
+  function saveStockAlerts(alerts) { GM_setValue('tsa_stock_alerts', JSON.stringify(alerts)); }
+
+  function checkStockAlerts(opportunities) {
+    const alerts = getStockAlerts();
+    if (alerts.length === 0) return;
+
+    for (const alert of alerts) {
+      if (alert.fired) continue;
+      const stock = opportunities.find(s => s.acronym === alert.acronym);
+      if (!stock) continue;
+
+      let triggered = false;
+      if (alert.direction === 'below' && stock.price <= alert.target) triggered = true;
+      if (alert.direction === 'above' && stock.price >= alert.target) triggered = true;
+
+      if (triggered) {
+        alert.fired = true;
+        try {
+          GM_notification({
+            title: `Tornkit: ${stock.acronym} Alert`,
+            text: `${stock.name} is now ${fmt(stock.price)} (target: ${alert.direction} ${fmt(alert.target)})`,
+            timeout: 10000,
+          });
+        } catch(e) {
+          // Fallback if GM_notification not available
+          console.log(`[Tornkit] Alert: ${stock.acronym} hit ${fmt(stock.price)}`);
+        }
+      }
+    }
+    saveStockAlerts(alerts);
+  }
+
+  // ── Sparkline SVG generator ──
+  function sparklineSVG(prices, width, height, color) {
+    if (!prices || prices.length < 2) return '';
+    const vals = prices.map(p => typeof p === 'object' ? p.p : p);
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const range = max - min || 1;
+    const step = width / (vals.length - 1);
+
+    const points = vals.map((v, i) =>
+      `${(i * step).toFixed(1)},${(height - ((v - min) / range) * (height - 2) - 1).toFixed(1)}`
+    ).join(' ');
+
+    const lastY = height - ((vals[vals.length - 1] - min) / range) * (height - 2) - 1;
+    const isUp = vals[vals.length - 1] >= vals[0];
+    const lineColor = color || (isUp ? '#7cc833' : '#d43333');
+
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;">
+      <polyline points="${points}" fill="none" stroke="${lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${((vals.length - 1) * step).toFixed(1)}" cy="${lastY.toFixed(1)}" r="2" fill="${lineColor}"/>
+    </svg>`;
+  }
+
+  // ── Background auto-refresh for timer bar ──
+  let bgRefreshInterval = null;
+
+  function startBackgroundRefresh() {
+    if (bgRefreshInterval) return;
+    const key = GM_getValue('tsa_apikey', '');
+    if (!key) return;
+
+    // Refresh bars every 60 seconds
+    bgRefreshInterval = setInterval(async () => {
+      try {
+        const bars = await apiCall('user', 'bars');
+        if (bars) {
+          cachedBars = bars;
+          updateTimerBar();
+        }
+      } catch(e) {}
+    }, 60000);
+  }
+
   const SUB_TABS = {
     dashboard: [
       { id: 'overview',   label: 'Overview' },
+      { id: 'crimes',     label: 'Crimes' },
       { id: 'education',  label: 'Education' },
     ],
     stocks: [
       { id: 'recommend', label: 'Picks' },
       { id: 'portfolio', label: 'Portfolio' },
       { id: 'all',       label: 'All Stocks' },
+      { id: 'alerts',    label: 'Alerts' },
     ],
     jobs: [
       { id: 'find',     label: 'Find Jobs' },
@@ -1126,6 +1247,7 @@
       const sub = currentSubTab.dashboard || 'overview';
       switch (sub) {
         case 'overview':  renderDashboard(body); break;
+        case 'crimes':    renderCrimes(body); break;
         case 'education': renderEducation(body); break;
       }
       return;
@@ -1141,6 +1263,7 @@
       case 'recommend': renderRecommend(body); break;
       case 'portfolio': renderPortfolio(body); break;
       case 'all':       renderAll(body);       break;
+      case 'alerts':    renderAlerts(body);    break;
     }
   }
 
@@ -1294,10 +1417,14 @@
     // ── Quick Actions ──
     html += `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:8px 0;">
       ${[
-        { label: 'Gym',    icon: '🏋️', href: '/gym.php' },
-        { label: 'Crimes', icon: '🔪', href: '/crimes.php' },
-        { label: 'Travel', icon: '✈️', href: '/page.php?sid=travel' },
-        { label: 'Casino', icon: '🎰', href: '/casino.php' },
+        { label: 'Gym',       icon: '🏋️', href: '/gym.php' },
+        { label: 'Crimes',    icon: '🔪', href: '/crimes.php' },
+        { label: 'Travel',    icon: '✈️', href: '/page.php?sid=travel' },
+        { label: 'Casino',    icon: '🎰', href: '/casino.php' },
+        { label: 'Education', icon: '📚', href: '/page.php?sid=education' },
+        { label: 'Missions',  icon: '🎯', href: '/page.php?sid=missions' },
+        { label: 'Faction',   icon: '⚔️', href: '/factions.php' },
+        { label: 'Items',     icon: '🎒', href: '/item.php' },
       ].map(a => `<a href="${a.href}" target="_blank" style="text-decoration:none;background:${C.bg2};border:1px solid ${C.border};border-radius:6px;padding:8px 4px;text-align:center;transition:all 0.15s;">
         <div style="font-size:16px;line-height:1;">${a.icon}</div>
         <div style="font-size:9px;font-weight:600;color:${C.text3};margin-top:3px;">${a.label}</div>
@@ -1381,45 +1508,64 @@
       }
     }
 
-    // ── Stats Row: Work + Stocks combined ──
-    html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;">`;
+    // ── Battle Stats ──
+    if (cachedBattleStats && (cachedBattleStats.strength || cachedBattleStats.defense)) {
+      const bs = cachedBattleStats;
+      const total = (bs.strength || 0) + (bs.defense || 0) + (bs.speed || 0) + (bs.dexterity || 0);
+      html += `<div class="tsa-section">⚔️ Battle Stats</div>`;
+      html += `<div class="tsa-stock" style="padding:10px 12px;">
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+          <span style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;">Total</span>
+          <span style="font-size:12px;font-weight:700;color:${C.text};">${total.toLocaleString()}</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+          ${[
+            { label: 'STR', val: bs.strength || 0, color: C.red },
+            { label: 'DEF', val: bs.defense || 0, color: C.link },
+            { label: 'SPD', val: bs.speed || 0, color: C.green },
+            { label: 'DEX', val: bs.dexterity || 0, color: C.amber },
+          ].map(s => {
+            const pct = total > 0 ? (s.val / total * 100).toFixed(0) : 0;
+            return `<div style="background:${C.bg};border-radius:4px;padding:5px 8px;display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:9px;font-weight:700;color:${s.color};">${s.label}</span>
+              <span style="font-size:11px;font-weight:600;color:${C.text};">${s.val.toLocaleString()}</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+    }
 
-    // Work stats compact
+    // ── Stats Row: Work + Stocks combined ──
+    html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">`;
+
     if (cachedWorkStats) {
       const ws = cachedWorkStats;
       html += `<div class="tsa-stock" style="padding:10px 12px;">
         <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Work Stats</div>
         <div style="display:flex;gap:4px;">
-          <div style="flex:1;text-align:center;">
-            <div style="font-size:14px;font-weight:700;color:${C.amber};">${ws.man.toLocaleString()}</div>
-            <div style="font-size:8px;color:${C.text3};">MAN</div>
-          </div>
-          <div style="width:1px;background:${C.border};"></div>
-          <div style="flex:1;text-align:center;">
-            <div style="font-size:14px;font-weight:700;color:${C.link};">${ws.int.toLocaleString()}</div>
-            <div style="font-size:8px;color:${C.text3};">INT</div>
-          </div>
-          <div style="width:1px;background:${C.border};"></div>
-          <div style="flex:1;text-align:center;">
-            <div style="font-size:14px;font-weight:700;color:${C.green};">${ws.end.toLocaleString()}</div>
-            <div style="font-size:8px;color:${C.text3};">END</div>
-          </div>
+          ${[
+            { label: 'MAN', val: ws.man, color: C.amber },
+            { label: 'INT', val: ws.int, color: C.link },
+            { label: 'END', val: ws.end, color: C.green },
+          ].map(s => `<div style="flex:1;text-align:center;">
+            <div style="font-size:13px;font-weight:700;color:${s.color};">${s.val.toLocaleString()}</div>
+            <div style="font-size:8px;color:${C.text3};">${s.label}</div>
+          </div>`).join(`<div style="width:1px;background:${C.border};"></div>`)}
         </div>
       </div>`;
     }
 
-    // Stocks compact
     if (a) {
       html += `<div class="tsa-stock" style="padding:10px 12px;">
         <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Stocks</div>
         <div style="display:flex;gap:4px;">
           <div style="flex:1;text-align:center;">
-            <div style="font-size:14px;font-weight:700;color:${C.green};">${a.ownedBlocks.length}/${a.opportunities.length}</div>
+            <div style="font-size:13px;font-weight:700;color:${C.green};">${a.ownedBlocks.length}/${a.opportunities.length}</div>
             <div style="font-size:8px;color:${C.text3};">Benefits</div>
           </div>
           <div style="width:1px;background:${C.border};"></div>
           <div style="flex:1;text-align:center;">
-            <div style="font-size:14px;font-weight:700;color:${C.text};">${fmt(a.portfolioValue)}</div>
+            <div style="font-size:13px;font-weight:700;color:${C.text};">${fmt(a.portfolioValue)}</div>
             <div style="font-size:8px;color:${C.text3};">Value</div>
           </div>
         </div>
@@ -1431,6 +1577,115 @@
     if (lastUpdated) {
       html += `<div style="text-align:center;font-size:9px;color:${C.text3};margin-top:10px;">Updated ${timeAgo(lastUpdated)}</div>`;
     }
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Crimes ──
+  function renderCrimes(body) {
+    const bars = cachedBars || {};
+    const nerve = bars.nerve ? bars.nerve.current || 0 : 0;
+    const maxNerve = bars.nerve ? bars.nerve.maximum || 15 : 15;
+
+    // Crime data: name, nerve cost, approximate cash reward, XP, notes
+    const crimes = [
+      { name: 'Search for Cash',     nerve: 1,  cash: 50,       xp: 1,   cat: 'Petty', notes: 'Quick nerve burn' },
+      { name: 'Bootlegging',         nerve: 2,  cash: 300,      xp: 2,   cat: 'Petty', notes: 'Low risk' },
+      { name: 'Graffiti',            nerve: 3,  cash: 200,      xp: 3,   cat: 'Petty', notes: 'Tags & spray cans' },
+      { name: 'Shoplifting',         nerve: 3,  cash: 500,      xp: 3,   cat: 'Theft', notes: 'Can get items' },
+      { name: 'Pickpocketing',       nerve: 3,  cash: 800,      xp: 4,   cat: 'Theft', notes: 'Medium risk' },
+      { name: 'Larceny',             nerve: 4,  cash: 1500,     xp: 5,   cat: 'Theft', notes: 'Better item drops' },
+      { name: 'Armed Robbery',       nerve: 5,  cash: 3000,     xp: 7,   cat: 'Theft', notes: 'Needs weapon equipped' },
+      { name: 'Transport Drugs',     nerve: 5,  cash: 4000,     xp: 6,   cat: 'Drug', notes: 'Drug dealing' },
+      { name: 'Arson',               nerve: 6,  cash: 5000,     xp: 8,   cat: 'Crime', notes: 'Fire-based' },
+      { name: 'Kidnapping',          nerve: 7,  cash: 7500,     xp: 10,  cat: 'Crime', notes: 'Higher risk/reward' },
+      { name: 'Bomb Threat',         nerve: 8,  cash: 8000,     xp: 12,  cat: 'Crime', notes: 'Needs supplies' },
+      { name: 'Planned Robbery',     nerve: 9,  cash: 10000,    xp: 14,  cat: 'Crime', notes: 'Team optional' },
+      { name: 'Gold Heist',          nerve: 10, cash: 15000,    xp: 16,  cat: 'Crime', notes: 'Big payout' },
+      { name: 'Arms Trafficking',    nerve: 12, cash: 25000,    xp: 20,  cat: 'Major', notes: 'High level' },
+      { name: 'Cyber Crime',         nerve: 14, cash: 50000,    xp: 25,  cat: 'Major', notes: 'Tech-based' },
+      { name: 'Murder',              nerve: 15, cash: 75000,    xp: 30,  cat: 'Major', notes: 'Maximum nerve' },
+    ];
+
+    const affordable = crimes.filter(c => c.nerve <= nerve);
+    const best = [...affordable].sort((a, b) => (b.cash / b.nerve) - (a.cash / a.nerve));
+
+    let html = '';
+
+    // Nerve display
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.red};padding:10px 14px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <span style="font-size:12px;font-weight:700;color:${C.text};">Current Nerve</span>
+          <span style="font-size:10px;color:${C.text3};margin-left:6px;">(refreshes when you open Tornkit)</span>
+        </div>
+        <span style="font-size:18px;font-weight:700;color:${C.red};">${nerve}/${maxNerve}</span>
+      </div>
+      <div style="height:4px;background:${C.bg};border-radius:2px;margin-top:6px;overflow:hidden;">
+        <div style="height:100%;width:${(nerve/maxNerve*100).toFixed(0)}%;background:${C.red};border-radius:2px;"></div>
+      </div>
+    </div>`;
+
+    // Best value recommendation
+    if (best.length > 0) {
+      const top = best[0];
+      html += `<div class="tsa-section">🎯 Best Value Right Now</div>`;
+      html += `<div class="tsa-stock featured">
+        <div class="tsa-stock-head">
+          <div class="tsa-stock-name">${top.name}</div>
+          <span class="tsa-status" style="background:${C.green}18;color:${C.green};">Best $/nerve</span>
+        </div>
+        <div class="tsa-meta">
+          <div class="tsa-meta-item"><span class="k">Nerve cost</span><span class="v">${top.nerve}</span></div>
+          <div class="tsa-meta-item"><span class="k">Est. reward</span><span class="v green">${fmt(top.cash)}</span></div>
+          <div class="tsa-meta-item"><span class="k">$/nerve</span><span class="v amber">${fmt(top.cash / top.nerve)}</span></div>
+          <div class="tsa-meta-item"><span class="k">Times with ${nerve} nerve</span><span class="v">${Math.floor(nerve / top.nerve)}x = ~${fmt(Math.floor(nerve / top.nerve) * top.cash)}</span></div>
+        </div>
+        <div style="margin-top:6px;">
+          <a href="https://www.torn.com/crimes.php" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Go to Crimes →</a>
+        </div>
+      </div>`;
+    }
+
+    // All crimes you can afford
+    html += `<div class="tsa-section">📋 Available Crimes (${affordable.length})</div>`;
+    if (affordable.length === 0) {
+      html += `<div class="tsa-stock" style="text-align:center;padding:16px;color:${C.text3};">No nerve available. Wait for it to regenerate.</div>`;
+    }
+    for (const c of affordable.sort((a, b) => b.nerve - a.nerve)) {
+      const perNerve = c.cash / c.nerve;
+      const isBest = best.length > 0 && c.name === best[0].name;
+      html += `<div class="tsa-stock${isBest ? ' featured' : ''}" style="padding:8px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span style="font-size:12px;font-weight:600;color:${C.text};">${c.name}</span>
+            <span style="font-size:9px;color:${C.text3};margin-left:6px;">${c.cat}</span>
+          </div>
+          <div style="text-align:right;">
+            <span style="font-size:11px;font-weight:600;color:${C.green};">${fmt(c.cash)}</span>
+            <span style="font-size:9px;color:${C.text3};margin-left:4px;">${c.nerve}N</span>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    // Crimes you can't afford yet
+    const locked = crimes.filter(c => c.nerve > nerve);
+    if (locked.length > 0) {
+      html += `<div class="tsa-section">🔒 Need More Nerve (${locked.length})</div>`;
+      for (const c of locked.sort((a, b) => a.nerve - b.nerve)) {
+        html += `<div class="tsa-stock" style="padding:6px 12px;opacity:0.5;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11px;color:${C.text3};">🔒 ${c.name}</span>
+            <span style="font-size:10px;color:${C.text3};">${fmt(c.cash)} · ${c.nerve}N</span>
+          </div>
+        </div>`;
+      }
+    }
+
+    html += `<div style="font-size:10px;color:${C.text3};margin-top:10px;line-height:1.5;text-align:center;">
+      Rewards are estimates and vary. Torn's crime system (Crimes 2.0) has dynamic payouts.
+    </div>`;
 
     body.innerHTML = html;
   }
@@ -1590,6 +1845,85 @@
       pill.addEventListener('click', () => {
         GM_setValue('tsa_sort', pill.dataset.sort);
         renderAll(body);
+      });
+    });
+  }
+
+  // ── Tab: Stock Alerts ──
+  function renderAlerts(body) {
+    const alerts = getStockAlerts();
+    const a = cachedAnalysis;
+
+    let html = '';
+
+    // Active alerts
+    html += `<div class="tsa-section">🔔 Active Alerts (${alerts.filter(x => !x.fired).length})</div>`;
+
+    if (alerts.length === 0) {
+      html += `<div class="tsa-stock" style="text-align:center;padding:20px;color:${C.text3};font-size:12px;">
+        No alerts set. Add one below to get notified when a stock hits your target price.
+      </div>`;
+    }
+
+    for (let i = 0; i < alerts.length; i++) {
+      const al = alerts[i];
+      const stock = a ? a.opportunities.find(s => s.acronym === al.acronym) : null;
+      const currentPrice = stock ? stock.price : null;
+      html += `<div class="tsa-stock" style="${al.fired ? 'opacity:0.5;' : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span style="font-size:13px;font-weight:700;color:${C.text};">${al.acronym}</span>
+            <span style="font-size:10px;color:${C.text3};margin-left:4px;">— ${al.direction} ${fmt(al.target)}</span>
+          </div>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <span class="tsa-status ${al.fired ? 'owned' : 'partial'}">${al.fired ? 'Fired' : 'Active'}</span>
+            <button class="tsa-pill" data-del-alert="${i}" style="font-size:9px;padding:2px 6px;color:${C.red};">✕</button>
+          </div>
+        </div>
+        ${currentPrice ? `<div style="font-size:10px;color:${C.text3};margin-top:3px;">Current: ${fmt(currentPrice)}</div>` : ''}
+      </div>`;
+    }
+
+    // Add alert form
+    html += `<div class="tsa-section">➕ New Alert</div>`;
+    html += `<div class="tsa-stock">
+      <div style="display:grid;gap:6px;">
+        <select class="tsa-input" id="tsa-alert-stock" style="padding:8px 10px;font-size:12px;appearance:auto;">
+          <option value="">Select stock...</option>
+          ${a ? a.opportunities.map(s => `<option value="${s.acronym}" data-price="${s.price}">${s.acronym} — ${s.name} (${fmt(s.price)})</option>`).join('') : ''}
+        </select>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <select class="tsa-input" id="tsa-alert-dir" style="padding:8px 10px;font-size:12px;appearance:auto;">
+            <option value="below">Drops below</option>
+            <option value="above">Rises above</option>
+          </select>
+          <input type="number" class="tsa-input" id="tsa-alert-price" placeholder="Target price" style="padding:8px 10px;font-size:12px;" />
+        </div>
+        <button class="tsa-btn" id="tsa-alert-add" style="justify-self:start;">+ Add Alert</button>
+      </div>
+    </div>`;
+
+    body.innerHTML = html;
+
+    // Events
+    $('#tsa-alert-add')?.addEventListener('click', () => {
+      const acronym = ($('#tsa-alert-stock') || {}).value;
+      const direction = ($('#tsa-alert-dir') || {}).value;
+      const target = parseFloat(($('#tsa-alert-price') || {}).value);
+      if (!acronym || !target || isNaN(target)) return;
+      const alerts = getStockAlerts();
+      alerts.push({ acronym, direction, target, fired: false, created: Date.now() });
+      saveStockAlerts(alerts);
+      renderAlerts(body);
+    });
+
+    $$('[data-del-alert]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.delAlert);
+        const alerts = getStockAlerts();
+        alerts.splice(idx, 1);
+        saveStockAlerts(alerts);
+        renderAlerts(body);
       });
     });
   }
@@ -2146,10 +2480,23 @@
         </div>
       </div>
 
+      <div class="tsa-section">💾 Export / Import</div>
+      <div class="tsa-stock">
+        <p style="color:#889;font-size:12px;margin:0 0 10px;line-height:1.5;">
+          Back up your settings, alerts, price history & tracked applications, or restore them on another browser.
+        </p>
+        <div style="display:flex;gap:8px;">
+          <button class="tsa-btn" id="tsa-export">Export Settings</button>
+          <button class="tsa-btn-ghost" id="tsa-import">Import Settings</button>
+        </div>
+        <input type="file" id="tsa-import-file" accept=".json" style="display:none;" />
+        <div id="tsa-import-status" style="margin-top:8px;font-size:11px;color:${C.text3};"></div>
+      </div>
+
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v2.0.0<br>
+          <strong style="color:#ddd;">Tornkit</strong> v2.1.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
@@ -2190,6 +2537,57 @@
     $('#tsa-show-key').addEventListener('click', () => {
       const inp = $('#tsa-key-input');
       inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+
+    // Export
+    $('#tsa-export')?.addEventListener('click', () => {
+      const exportKeys = ['tsa_apikey', 'tsa_stock_alerts', 'tsa_applications', 'tsa_stock_price_history', 'tsa_networth_history'];
+      const data = {};
+      for (const k of exportKeys) {
+        const v = GM_getValue(k, null);
+        if (v !== null) data[k] = v;
+      }
+      data._exported = new Date().toISOString();
+      data._version = '2.1.0';
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tornkit-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      const status = $('#tsa-import-status');
+      if (status) status.innerHTML = `<span style="color:${C.green};">✓ Exported successfully</span>`;
+    });
+
+    // Import
+    const importBtn = $('#tsa-import');
+    const importFile = $('#tsa-import-file');
+    importBtn?.addEventListener('click', () => importFile?.click());
+    importFile?.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          const validKeys = ['tsa_apikey', 'tsa_stock_alerts', 'tsa_applications', 'tsa_stock_price_history', 'tsa_networth_history'];
+          let count = 0;
+          for (const k of validKeys) {
+            if (data[k] !== undefined) {
+              GM_setValue(k, data[k]);
+              count++;
+            }
+          }
+          const status = $('#tsa-import-status');
+          if (status) status.innerHTML = `<span style="color:${C.green};">✓ Imported ${count} settings. Reloading data...</span>`;
+          setTimeout(() => loadData(), 500);
+        } catch (err) {
+          const status = $('#tsa-import-status');
+          if (status) status.innerHTML = `<span style="color:${C.red};">✗ Invalid file format</span>`;
+        }
+      };
+      reader.readAsText(file);
     });
   }
 
