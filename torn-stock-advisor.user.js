@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Stock-Investment-Advisor-Claude
-// @namespace    torn-stock-advisor-free
-// @version      1.5.0
-// @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
+// @name         Tornkit
+// @namespace    tornkit
+// @version      1.5.1
+// @description  Stock advisor, job scanner & more for Torn City. No paywall, no external servers.
 // @author       BDeclan
 // @match        https://www.torn.com/*
 // @grant        GM_getValue
@@ -820,7 +820,7 @@
     const fab = document.createElement('button');
     fab.id = 'tsa-fab';
     fab.innerHTML = '📊<span class="fab-label">Torn</span>';
-    fab.title = 'Torn Advisor';
+    fab.title = 'Tornkit';
     document.body.appendChild(fab);
 
     // Overlay
@@ -833,7 +833,7 @@
     panel.id = 'tsa-panel';
     panel.innerHTML = `
       <div class="tsa-header">
-        <h2>Torn Advisor</h2>
+        <h2>Tornkit</h2>
         <div style="display:flex;gap:6px;">
           <button class="tsa-refresh" id="tsa-refresh" title="Refresh data">↻</button>
           <button class="tsa-close" id="tsa-close">✕</button>
@@ -1377,7 +1377,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Torn Advisor</strong> v1.5.0<br>
+          <strong style="color:#ddd;">Tornkit</strong> v1.5.1<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
