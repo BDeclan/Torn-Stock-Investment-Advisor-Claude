@@ -988,7 +988,7 @@
     jobs: [
       { id: 'hiring',   label: 'Hiring Now' },
       { id: 'city',     label: 'City Jobs' },
-      { id: 'specials', label: 'Specials' },
+      { id: 'specials', label: 'Company Jobs' },
       { id: 'allTypes', label: 'All Types' },
     ],
     settings: [],
