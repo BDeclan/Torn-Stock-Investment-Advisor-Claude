@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      1.6.0
-// @description  Stock advisor, job scanner & more for Torn City. No paywall, no external servers.
+// @version      2.0.0
+// @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
 // @grant        GM_getValue
@@ -700,6 +700,43 @@
     }
     .tsa-refresh:hover { background: ${C.bg3}; color: ${C.green}; }
     .tsa-refresh.spinning { animation: tsa-spin 0.7s linear infinite; }
+
+    /* ── Floating Timer Bar ── */
+    #tsa-timer-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 999998;
+      height: 3px;
+      background: ${C.bg2};
+      display: flex;
+      gap: 0;
+      opacity: 0.85;
+      transition: opacity 0.2s, height 0.2s;
+    }
+    #tsa-timer-bar:hover {
+      height: 20px;
+      opacity: 1;
+    }
+    .tsa-timer-seg {
+      height: 100%;
+      position: relative;
+      transition: all 0.5s ease;
+    }
+    .tsa-timer-seg .tsa-timer-label {
+      display: none;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 9px;
+      font-weight: 700;
+      color: #000;
+      white-space: nowrap;
+      font-family: Arial, sans-serif;
+    }
+    #tsa-timer-bar:hover .tsa-timer-label { display: block; }
   `;
 
   // ── Helpers ──
@@ -744,18 +781,23 @@
   }
 
   async function fetchAllData() {
-    const [stocksData, userStocks, userMoney, userWorkStats] = await Promise.all([
+    const [stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile] = await Promise.all([
       apiCall('torn', 'stocks'),
       apiCall('user', 'stocks'),
       apiCall('user', 'money'),
       apiCall('user', 'workstats').catch(() => null),
+      apiCall('user', 'bars').catch(() => null),
+      apiCall('user', 'networth').catch(() => null),
+      apiCall('user', 'education').catch(() => null),
+      apiCall('user', 'cooldowns').catch(() => null),
+      apiCall('user', 'profile').catch(() => null),
     ]);
-    return { stocksData, userStocks, userMoney, userWorkStats };
+    return { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile };
   }
 
   // ── Analysis ──
   function analyzeStocks(data) {
-    const { stocksData, userStocks, userMoney, userWorkStats } = data;
+    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile } = data;
 
     // Cache work stats for Jobs tab
     if (userWorkStats) {
@@ -764,6 +806,18 @@
         int: userWorkStats.intelligence || 0,
         end: userWorkStats.endurance || 0,
       };
+    }
+
+    // Cache extra data for Dashboard
+    cachedBars = userBars;
+    cachedNetworth = userNetworth;
+    cachedEducation = userEducation;
+    cachedCooldowns = userCooldowns;
+    cachedProfile = userProfile;
+
+    // Log networth history
+    if (userNetworth && userNetworth.networth) {
+      logNetworthHistory(userNetworth.networth);
     }
 
     // v1 torn/stocks returns { stocks: { "1": {...}, "2": {...} } }
@@ -933,7 +987,8 @@
         </div>
       </div>
       <div class="tsa-tabs" id="tsa-primary-tabs">
-        <button class="tsa-tab active" data-section="stocks">Stocks</button>
+        <button class="tsa-tab active" data-section="dashboard">Home</button>
+        <button class="tsa-tab" data-section="stocks">Stocks</button>
         <button class="tsa-tab" data-section="jobs">Jobs</button>
         <button class="tsa-tab" data-section="settings">Settings</button>
       </div>
@@ -975,11 +1030,41 @@
   // ── Navigation State ──
   let cachedAnalysis = null;
   let cachedWorkStats = null;
+  let cachedBars = null;
+  let cachedNetworth = null;
+  let cachedEducation = null;
+  let cachedCooldowns = null;
+  let cachedProfile = null;
   let lastUpdated = null;
-  let currentSection = 'stocks';
-  let currentSubTab = { stocks: 'recommend', jobs: 'hiring', settings: null };
+  let currentSection = 'dashboard';
+  let currentSubTab = { dashboard: 'overview', stocks: 'recommend', jobs: 'hiring', settings: null };
+
+  // Networth history (stored in GM)
+  function logNetworthHistory(nw) {
+    try {
+      const history = JSON.parse(GM_getValue('tsa_nw_history', '[]'));
+      const today = new Date().toISOString().slice(0, 10);
+      // One entry per day max
+      if (history.length > 0 && history[history.length - 1].date === today) {
+        history[history.length - 1].nw = nw;
+      } else {
+        history.push({ date: today, nw });
+      }
+      // Keep last 90 days
+      while (history.length > 90) history.shift();
+      GM_setValue('tsa_nw_history', JSON.stringify(history));
+    } catch (e) {}
+  }
+  function getNetworthHistory() {
+    try { return JSON.parse(GM_getValue('tsa_nw_history', '[]')); }
+    catch { return []; }
+  }
 
   const SUB_TABS = {
+    dashboard: [
+      { id: 'overview',   label: 'Overview' },
+      { id: 'education',  label: 'Education' },
+    ],
     stocks: [
       { id: 'recommend', label: 'Picks' },
       { id: 'portfolio', label: 'Portfolio' },
@@ -1031,6 +1116,19 @@
     if (currentSection === 'jobs') {
       const sub = currentSubTab.jobs || 'hiring';
       renderJobs(body, sub);
+      return;
+    }
+
+    if (currentSection === 'dashboard') {
+      if (!cachedAnalysis) {
+        body.innerHTML = '<div class="tsa-loading"><div class="tsa-spinner"></div>Loading…</div>';
+        return;
+      }
+      const sub = currentSubTab.dashboard || 'overview';
+      switch (sub) {
+        case 'overview':  renderDashboard(body); break;
+        case 'education': renderEducation(body); break;
+      }
       return;
     }
 
@@ -1088,6 +1186,7 @@
       const data = await fetchAllData();
       cachedAnalysis = analyzeStocks(data);
       lastUpdated = Date.now();
+      updateTimerBar();
       updateSubTabs();
     } catch (e) {
       body.innerHTML = `<div class="tsa-empty"><div class="icon">⚠️</div>
@@ -1096,7 +1195,235 @@
     }
   }
 
-  // renderTab removed — now handled by renderCurrentView
+  // ── Tab: Dashboard Overview ──
+  function renderDashboard(body) {
+    const a = cachedAnalysis;
+    const p = cachedProfile || {};
+    const nw = cachedNetworth || {};
+    const bars = cachedBars || {};
+    const cd = cachedCooldowns || {};
+    const nwHistory = getNetworthHistory();
+
+    let html = '';
+
+    // Player info
+    if (p.name) {
+      html += `<div class="tsa-stock" style="display:flex;align-items:center;gap:12px;">
+        <div style="width:40px;height:40px;border-radius:8px;background:${C.bg3};display:flex;align-items:center;justify-content:center;font-size:18px;">👤</div>
+        <div style="flex:1;">
+          <div style="font-size:14px;font-weight:700;color:${C.text};">${p.name} <span style="color:${C.text3};font-weight:400;">[${p.player_id || ''}]</span></div>
+          <div style="font-size:11px;color:${C.text3};">Level ${p.level || '?'} · ${p.rank || ''}</div>
+        </div>
+      </div>`;
+    }
+
+    // Bars
+    if (bars.energy || bars.nerve || bars.happy || bars.life) {
+      const barData = [
+        { label: 'Energy', data: bars.energy, color: C.green },
+        { label: 'Nerve',  data: bars.nerve,  color: C.red },
+        { label: 'Happy',  data: bars.happy,  color: C.amber },
+        { label: 'Life',   data: bars.life,   color: C.link },
+      ];
+      html += `<div class="tsa-section">⚡ Status Bars</div>`;
+      for (const b of barData) {
+        if (!b.data) continue;
+        const cur = b.data.current || 0;
+        const max = b.data.maximum || 1;
+        const pctVal = Math.min((cur / max) * 100, 100);
+        const fullAt = b.data.fulltime;
+        let timerStr = '';
+        if (fullAt && cur < max) {
+          const secsLeft = fullAt - Math.floor(Date.now() / 1000);
+          if (secsLeft > 0) {
+            const mins = Math.floor(secsLeft / 60);
+            const hrs = Math.floor(mins / 60);
+            timerStr = hrs > 0 ? `${hrs}h ${mins % 60}m` : `${mins}m`;
+          }
+        }
+        html += `
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+            <span style="font-size:11px;font-weight:600;color:${C.text3};width:50px;">${b.label}</span>
+            <div style="flex:1;height:6px;background:${C.bg};border-radius:3px;overflow:hidden;">
+              <div style="height:100%;width:${pctVal}%;background:${b.color};border-radius:3px;transition:width 0.5s;"></div>
+            </div>
+            <span style="font-size:11px;font-weight:600;color:${C.text};min-width:55px;text-align:right;">${cur}/${max}</span>
+            ${timerStr ? `<span style="font-size:9px;color:${C.text3};min-width:40px;text-align:right;">${timerStr}</span>` : ''}
+          </div>
+        `;
+      }
+    }
+
+    // Cooldowns
+    if (cd.drug || cd.medical || cd.booster) {
+      const cdList = [
+        { label: 'Drug', secs: cd.drug || 0 },
+        { label: 'Medical', secs: cd.medical || 0 },
+        { label: 'Booster', secs: cd.booster || 0 },
+      ].filter(c => c.secs > 0);
+
+      if (cdList.length > 0) {
+        html += `<div class="tsa-section">⏱ Cooldowns</div>`;
+        for (const c of cdList) {
+          const mins = Math.floor(c.secs / 60);
+          const hrs = Math.floor(mins / 60);
+          const str = hrs > 0 ? `${hrs}h ${mins % 60}m` : `${mins}m`;
+          html += `<div class="tsa-meta-item"><span class="k">${c.label}</span><span class="v amber">${str}</span></div>`;
+        }
+      }
+    }
+
+    // Networth breakdown
+    if (nw.networth) {
+      const total = nw.networth.total || 0;
+      const parts = [
+        { label: 'Cash on hand',  val: nw.networth.wallet || 0 },
+        { label: 'Bank',          val: nw.networth.bank || 0 },
+        { label: 'Stocks/Shares', val: nw.networth.stockmarket || 0 },
+        { label: 'Items',         val: nw.networth.itemmarket || 0 },
+        { label: 'Display case',  val: nw.networth.displaycase || 0 },
+        { label: 'Bazaar',        val: nw.networth.bazaar || 0 },
+        { label: 'Properties',    val: nw.networth.properties || 0 },
+        { label: 'Company',       val: nw.networth.company || 0 },
+        { label: 'Bookie',        val: nw.networth.bookie || 0 },
+        { label: 'Piggy bank',    val: nw.networth.piggybank || 0 },
+        { label: 'Vault',         val: nw.networth.vault || 0 },
+        { label: 'Cayman',        val: nw.networth.cayman || 0 },
+        { label: 'Points',        val: nw.networth.points || 0 },
+      ].filter(p => p.val > 0).sort((a, b) => b.val - a.val);
+
+      html += `<div class="tsa-section">💰 Networth</div>`;
+      html += `<div class="tsa-stat" style="margin-bottom:8px;"><div class="label">Total Networth</div><div class="num green">${fmt(total)}</div></div>`;
+
+      html += `<div class="tsa-stock">`;
+      for (const p of parts) {
+        const pct = total > 0 ? ((p.val / total) * 100).toFixed(1) : 0;
+        html += `
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            <span style="font-size:11px;color:${C.text3};width:90px;">${p.label}</span>
+            <div style="flex:1;height:4px;background:${C.bg};border-radius:2px;overflow:hidden;">
+              <div style="height:100%;width:${pct}%;background:${C.green};border-radius:2px;"></div>
+            </div>
+            <span style="font-size:11px;font-weight:600;color:${C.text};min-width:65px;text-align:right;">${fmt(p.val)}</span>
+            <span style="font-size:9px;color:${C.text3};min-width:35px;text-align:right;">${pct}%</span>
+          </div>
+        `;
+      }
+      html += `</div>`;
+
+      // Networth history chart (simple text sparkline)
+      if (nwHistory.length > 1) {
+        const vals = nwHistory.map(h => h.nw.total || h.nw);
+        const totalVals = vals.map(v => typeof v === 'object' ? (v.total || 0) : v);
+        const minV = Math.min(...totalVals);
+        const maxV = Math.max(...totalVals);
+        const range = maxV - minV || 1;
+        const first = totalVals[0] || 0;
+        const last = totalVals[totalVals.length - 1] || 0;
+        const change = last - first;
+        const changePct = first > 0 ? ((change / first) * 100).toFixed(1) : 0;
+
+        html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+          <span style="font-size:10px;color:${C.text3};">Last ${nwHistory.length} days</span>
+          <span style="font-size:11px;font-weight:600;color:${change >= 0 ? C.green : C.red};">${change >= 0 ? '+' : ''}${fmt(change)} (${change >= 0 ? '+' : ''}${changePct}%)</span>
+        </div>`;
+
+        // Simple bar chart
+        const barWidth = Math.max(2, Math.floor(340 / totalVals.length) - 1);
+        html += `<div style="display:flex;align-items:end;gap:1px;height:40px;margin-top:4px;">`;
+        for (let i = 0; i < totalVals.length; i++) {
+          const h = Math.max(2, ((totalVals[i] - minV) / range) * 36 + 4);
+          const isLast = i === totalVals.length - 1;
+          html += `<div style="width:${barWidth}px;height:${h}px;background:${isLast ? C.green : C.green + '60'};border-radius:1px;" title="${nwHistory[i].date}: ${fmt(totalVals[i])}"></div>`;
+        }
+        html += `</div>`;
+      }
+    }
+
+    // Work stats
+    if (cachedWorkStats) {
+      const ws = cachedWorkStats;
+      html += `<div class="tsa-section">💪 Work Stats</div>`;
+      html += `<div style="display:flex;gap:8px;">
+        <div class="tsa-stat" style="flex:1;"><div class="label">MAN</div><div class="num amber">${ws.man.toLocaleString()}</div></div>
+        <div class="tsa-stat" style="flex:1;"><div class="label">INT</div><div class="num blue">${ws.int.toLocaleString()}</div></div>
+        <div class="tsa-stat" style="flex:1;"><div class="label">END</div><div class="num green">${ws.end.toLocaleString()}</div></div>
+      </div>`;
+    }
+
+    // Quick stock summary
+    if (a) {
+      html += `<div class="tsa-section">📊 Stocks Summary</div>`;
+      html += `<div style="display:flex;gap:8px;">
+        <div class="tsa-stat" style="flex:1;"><div class="label">Benefits</div><div class="num green">${a.ownedBlocks.length}/${a.opportunities.length}</div></div>
+        <div class="tsa-stat" style="flex:1;"><div class="label">Portfolio</div><div class="num purple">${fmt(a.portfolioValue)}</div></div>
+        <div class="tsa-stat" style="flex:1;"><div class="label">Monthly</div><div class="num amber">${fmt(a.monthlyIncome)}</div></div>
+      </div>`;
+    }
+
+    if (lastUpdated) {
+      html += `<div style="text-align:center;font-size:9px;color:${C.text3};margin-top:12px;">Updated ${timeAgo(lastUpdated)}</div>`;
+    }
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Education ──
+  function renderEducation(body) {
+    const edu = cachedEducation;
+    if (!edu) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">📚</div>No education data. Check your API key has Limited access.</div>`;
+      return;
+    }
+
+    let html = '';
+
+    // Current education
+    if (edu.education_current) {
+      const cur = edu.education_current;
+      html += `<div class="tsa-section">📖 Currently Studying</div>`;
+      html += `<div class="tsa-stock featured">
+        <div class="tsa-stock-name">${cur.name || 'Unknown course'}</div>
+        <div class="tsa-benefit-text">${cur.tier_name || ''}</div>
+        <div class="tsa-meta">
+          <div class="tsa-meta-item"><span class="k">Duration</span><span class="v">${cur.duration ? Math.ceil(cur.duration / 86400) + ' days' : '—'}</span></div>
+        </div>
+        ${cur.progress !== undefined ? `
+          <div class="tsa-prog-wrap">
+            <div class="tsa-prog"><div class="tsa-prog-fill" style="width:${(cur.progress * 100).toFixed(0)}%"></div></div>
+            <span class="tsa-prog-pct">${(cur.progress * 100).toFixed(0)}%</span>
+          </div>
+        ` : ''}
+      </div>`;
+    }
+
+    // Completed courses
+    if (edu.education_completed && edu.education_completed.length > 0) {
+      html += `<div class="tsa-section">✅ Completed (${edu.education_completed.length})</div>`;
+      for (const id of edu.education_completed.slice().reverse().slice(0, 20)) {
+        html += `<div style="font-size:11px;color:${C.text2};padding:3px 0;">Course #${id}</div>`;
+      }
+      if (edu.education_completed.length > 20) {
+        html += `<div style="font-size:10px;color:${C.text3};margin-top:4px;">+ ${edu.education_completed.length - 20} more</div>`;
+      }
+    }
+
+    // Education tier info
+    if (edu.education_timeleft) {
+      const days = Math.ceil(edu.education_timeleft / 86400);
+      html += `<div class="tsa-section">⏱ Time Remaining</div>`;
+      html += `<div class="tsa-stat"><div class="label">Days left</div><div class="num amber">${days}</div></div>`;
+    }
+
+    if (!edu.education_current && (!edu.education_completed || edu.education_completed.length === 0)) {
+      html += `<div class="tsa-empty"><div class="icon">📚</div>
+        No education in progress.<br>
+        <a href="https://www.torn.com/page.php?sid=education" target="_blank" style="color:${C.link};text-decoration:none;">Start a course →</a>
+      </div>`;
+    }
+
+    body.innerHTML = html;
+  }
 
   // ── Tab: Recommend ──
   function renderRecommend(body) {
@@ -1759,7 +2086,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v1.6.0<br>
+          <strong style="color:#ddd;">Tornkit</strong> v2.0.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
@@ -1804,9 +2131,40 @@
   }
 
   // ── Init ──
+  // ── Floating Timer Bar ──
+  function createTimerBar() {
+    if (document.getElementById('tsa-timer-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'tsa-timer-bar';
+    document.body.appendChild(bar);
+  }
+
+  function updateTimerBar() {
+    const bar = document.getElementById('tsa-timer-bar');
+    if (!bar || !cachedBars) return;
+
+    const segments = [
+      { label: 'E', data: cachedBars.energy, color: C.green },
+      { label: 'N', data: cachedBars.nerve,  color: C.red },
+      { label: 'H', data: cachedBars.happy,  color: C.amber },
+      { label: 'L', data: cachedBars.life,   color: C.link },
+    ];
+
+    bar.innerHTML = segments.map(s => {
+      if (!s.data) return '';
+      const pct = Math.min((s.data.current / (s.data.maximum || 1)) * 100, 100);
+      const full = s.data.current >= s.data.maximum;
+      return `<div class="tsa-timer-seg" style="flex:1;background:${full ? s.color : s.color + '30'};">
+        <div style="height:100%;width:${pct}%;background:${s.color};"></div>
+        <span class="tsa-timer-label">${s.label}: ${s.data.current}/${s.data.maximum}</span>
+      </div>`;
+    }).join('');
+  }
+
   function init() {
     if (document.getElementById('tsa-fab')) return;
     createUI();
+    createTimerBar();
     setupApplicationWatcher();
     setupJobPageScanner();
   }
