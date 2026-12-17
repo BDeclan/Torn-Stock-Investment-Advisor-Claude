@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stock-Investment-Advisor-Claude
 // @namespace    torn-stock-advisor-free
-// @version      1.3.1
+// @version      1.4.0
 // @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -55,6 +55,58 @@
     34: { monthly: 3000000,  tier: 'B', cat: 'Items' },
     35: { monthly: 2000000,  tier: 'B', cat: 'Dividends' },
   };
+
+  // ── Company types & job specials ──
+  const COMPANY_TYPES = [
+    { id: 1,  name: 'Hair Salon',              special: '+2% happiness gain',           statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 2,  name: 'Law Firm',                special: 'Faster jail busts',            statFocus: 'INT',     pay: 'Medium', stars: '1-10' },
+    { id: 3,  name: 'Flower Shop',             special: '+5% flower effectiveness',     statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 4,  name: 'Car Dealership',          special: 'Cheaper car upgrades',         statFocus: 'INT/END', pay: 'Medium', stars: '1-10' },
+    { id: 5,  name: 'Clothing Store',          special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 6,  name: 'Gun Shop',                special: '+3% weapon damage',            statFocus: 'MAN',     pay: 'Medium', stars: '1-10' },
+    { id: 7,  name: 'Game Shop',               special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 8,  name: 'Candle Shop',             special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 9,  name: 'Toy Shop',                special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 10, name: 'Adult Novelties',         special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 11, name: 'Cyber Cafe',              special: 'None known',                   statFocus: 'INT',     pay: 'Low',    stars: '1-10' },
+    { id: 12, name: 'Grocery Store',           special: '+2 energy from food items',    statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 13, name: 'Theatre',                 special: '+5% passive happy gain',       statFocus: 'INT/END', pay: 'Low',    stars: '1-10' },
+    { id: 14, name: 'Sweet Shop',              special: '+2 happy from candy',          statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 15, name: 'Cruise Line',             special: 'None known',                   statFocus: 'MAN/END', pay: 'Medium', stars: '1-10' },
+    { id: 16, name: 'Television Network',      special: '+3% STR gym gains',            statFocus: 'All',     pay: 'High',   stars: '1-10' },
+    { id: 17, name: 'Zoo',                     special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 18, name: 'Firework Stand',          special: 'None known',                   statFocus: 'MAN',     pay: 'Low',    stars: '1-10' },
+    { id: 19, name: 'Property Broker',         special: 'Cheaper property upgrades',    statFocus: 'INT',     pay: 'Medium', stars: '1-10' },
+    { id: 20, name: 'Furniture Store',         special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 21, name: 'Gas Station',             special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 22, name: 'Music Store',             special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 23, name: 'Nightclub',               special: 'None known',                   statFocus: 'MAN/INT', pay: 'Low',    stars: '1-10' },
+    { id: 24, name: 'Pub',                     special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 25, name: 'Gents Strip Club',        special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 26, name: 'Ladies Strip Club',       special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 27, name: 'Oil Rig',                 special: '+3% SPD gym gains',            statFocus: 'All',     pay: 'High',   stars: '1-10' },
+    { id: 28, name: 'Fitness Center',          special: '+3% DEF gym gains',            statFocus: 'All',     pay: 'Medium', stars: '1-10' },
+    { id: 29, name: 'Mechanic Shop',           special: '+10% racing skill gain',       statFocus: 'MAN',     pay: 'Medium', stars: '1-10' },
+    { id: 30, name: 'Amusement Park',          special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 31, name: 'Lingerie Store',          special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 32, name: 'Meat Warehouse',          special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 33, name: 'Farm',                    special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 34, name: 'Software Corporation',    special: '+3% DEX gym gains',            statFocus: 'INT',     pay: 'High',   stars: '1-10' },
+    { id: 35, name: 'Ladies Clothing Store',   special: 'None known',                   statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 36, name: 'Restaurant',              special: '+1 energy refill',             statFocus: 'MAN/END', pay: 'Low',    stars: '1-10' },
+    { id: 37, name: 'Mining Corporation',      special: '+5% passive nerve gain',       statFocus: 'All',     pay: 'High',   stars: '1-10' },
+    { id: 38, name: 'Detective Agency',        special: 'See attacker stats in logs',   statFocus: 'INT',     pay: 'Medium', stars: '1-10' },
+    { id: 39, name: 'Logistics Management',    special: '+10% travel speed',            statFocus: 'INT/END', pay: 'Medium', stars: '1-10' },
+  ];
+
+  const PAY_COLORS = { High: '#7cc833', Medium: '#e8a62e', Low: '#666' };
+
+  // ── Application Tracker ──
+  function getApplications() {
+    try { return JSON.parse(GM_getValue('tsa_job_apps', '[]')); }
+    catch { return []; }
+  }
+  function saveApplications(apps) { GM_setValue('tsa_job_apps', JSON.stringify(apps)); }
 
   // Torn-native colors
   const C = {
@@ -760,8 +812,8 @@
     // FAB
     const fab = document.createElement('button');
     fab.id = 'tsa-fab';
-    fab.innerHTML = '📊<span class="fab-label">Stocks</span>';
-    fab.title = 'Stock Advisor';
+    fab.innerHTML = '📊<span class="fab-label">Torn</span>';
+    fab.title = 'Torn Advisor';
     document.body.appendChild(fab);
 
     // Overlay
@@ -774,7 +826,7 @@
     panel.id = 'tsa-panel';
     panel.innerHTML = `
       <div class="tsa-header">
-        <h2>Stock Advisor</h2>
+        <h2>Torn Advisor</h2>
         <div style="display:flex;gap:6px;">
           <button class="tsa-refresh" id="tsa-refresh" title="Refresh data">↻</button>
           <button class="tsa-close" id="tsa-close">✕</button>
@@ -784,6 +836,7 @@
         <button class="tsa-tab active" data-tab="recommend">Picks</button>
         <button class="tsa-tab" data-tab="portfolio">Portfolio</button>
         <button class="tsa-tab" data-tab="all">All Stocks</button>
+        <button class="tsa-tab" data-tab="jobs">Jobs</button>
         <button class="tsa-tab" data-tab="settings">Settings</button>
       </div>
       <div class="tsa-body" id="tsa-body"></div>
@@ -872,6 +925,7 @@
   function renderTab(tab) {
     const body = $('#tsa-body');
     if (tab === 'settings') { renderSettings(body); return; }
+    if (tab === 'jobs') { renderJobs(body); return; }
     if (!cachedAnalysis) { body.innerHTML = '<div class="tsa-loading"><div class="tsa-spinner"></div>Loading…</div>'; return; }
     switch (tab) {
       case 'recommend': renderRecommend(body); break;
@@ -982,6 +1036,175 @@
     });
   }
 
+  // ── Tab: Jobs ──
+  function renderJobs(body) {
+    const apps = getApplications();
+    const jobFilter = GM_getValue('tsa_job_filter', 'recommended');
+    const recommended = COMPANY_TYPES.filter(c => c.pay === 'High' || c.special !== 'None known');
+    const display = jobFilter === 'recommended' ? recommended : COMPANY_TYPES;
+
+    let html = '';
+
+    // Active applications
+    if (apps.length > 0) {
+      html += `<div class="tsa-section">📋 Your Applications (${apps.length})</div>`;
+      for (let i = 0; i < apps.length; i++) {
+        const a = apps[i];
+        const statusColors = { Applied: C.amber, Messaged: C.link, Hired: C.green, Rejected: C.red, Waiting: C.text3 };
+        const sc = statusColors[a.status] || C.text2;
+        html += `
+          <div class="tsa-stock">
+            <div class="tsa-stock-head">
+              <div class="tsa-stock-name">${a.company}</div>
+              <span class="tsa-status" style="background:${sc}18;color:${sc};">${a.status}</span>
+            </div>
+            <div class="tsa-meta">
+              <div class="tsa-meta-item"><span class="k">Type</span><span class="v">${a.type || '—'}</span></div>
+              <div class="tsa-meta-item"><span class="k">Applied</span><span class="v">${a.date || '—'}</span></div>
+              ${a.notes ? `<div class="tsa-meta-item"><span class="k">Notes</span><span class="v">${a.notes}</span></div>` : ''}
+            </div>
+            <div style="display:flex;gap:4px;margin-top:8px;flex-wrap:wrap;">
+              ${['Messaged','Applied','Waiting','Hired','Rejected'].map(s =>
+                `<button class="tsa-pill${a.status === s ? ' active' : ''}" data-app-idx="${i}" data-new-status="${s}" style="font-size:10px;padding:3px 8px;">${s}</button>`
+              ).join('')}
+              <button class="tsa-pill" data-app-del="${i}" style="font-size:10px;padding:3px 8px;color:${C.red};">✕ Remove</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // Add application form
+    html += `<div class="tsa-section">➕ Track New Application</div>`;
+    html += `
+      <div class="tsa-stock">
+        <div style="display:grid;gap:8px;">
+          <div class="tsa-field" style="margin:0;">
+            <label>Company Name</label>
+            <input type="text" class="tsa-input" id="tsa-job-company" placeholder="e.g. Tom's Oil Rig" style="padding:8px 10px;font-size:12px;" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="tsa-field" style="margin:0;">
+              <label>Company Type</label>
+              <select class="tsa-input" id="tsa-job-type" style="padding:8px 10px;font-size:12px;appearance:auto;">
+                <option value="">Select...</option>
+                ${COMPANY_TYPES.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}
+              </select>
+            </div>
+            <div class="tsa-field" style="margin:0;">
+              <label>Status</label>
+              <select class="tsa-input" id="tsa-job-status" style="padding:8px 10px;font-size:12px;appearance:auto;">
+                <option value="Messaged">Messaged</option>
+                <option value="Applied">Applied</option>
+                <option value="Waiting">Waiting</option>
+                <option value="Hired">Hired</option>
+              </select>
+            </div>
+          </div>
+          <div class="tsa-field" style="margin:0;">
+            <label>Notes (optional)</label>
+            <input type="text" class="tsa-input" id="tsa-job-notes" placeholder="e.g. Director said to apply Thursday" style="padding:8px 10px;font-size:12px;" />
+          </div>
+          <button class="tsa-btn" id="tsa-job-add" style="justify-self:start;">+ Add Application</button>
+        </div>
+      </div>
+    `;
+
+    // Company browser
+    html += `<div class="tsa-section">🏢 Browse Companies</div>`;
+    html += `<div class="tsa-pills" id="tsa-job-filter-pills">
+      <button class="tsa-pill${jobFilter === 'recommended' ? ' active' : ''}" data-jf="recommended">⭐ Best Specials</button>
+      <button class="tsa-pill${jobFilter === 'all' ? ' active' : ''}" data-jf="all">All Types</button>
+    </div>`;
+
+    for (const c of display) {
+      const pc = PAY_COLORS[c.pay] || C.text3;
+      const hasSpecial = c.special !== 'None known';
+      html += `
+        <div class="tsa-stock${hasSpecial ? ' featured' : ''}">
+          <div class="tsa-stock-head">
+            <div class="tsa-stock-name">${c.name}</div>
+            <span class="tsa-status" style="background:${pc}18;color:${pc};">${c.pay} Pay</span>
+          </div>
+          <div class="tsa-meta">
+            <div class="tsa-meta-item"><span class="k">Job Special</span><span class="v${hasSpecial ? ' green' : ''}">${c.special}</span></div>
+            <div class="tsa-meta-item"><span class="k">Stat Focus</span><span class="v">${c.statFocus}</span></div>
+          </div>
+          <div style="margin-top:8px;">
+            <a href="https://www.torn.com/joblist.php#/p=corpinfo&type=${c.id}" target="_blank"
+               class="tsa-pill" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;color:${C.link};">
+              Browse Listings →
+            </a>
+          </div>
+        </div>
+      `;
+    }
+
+    // Tips
+    html += `<div class="tsa-section">💡 Job Hunting Tips</div>`;
+    html += `
+      <div class="tsa-stock">
+        <div style="font-size:12px;color:${C.text2};line-height:1.6;">
+          <strong style="color:${C.text};">1.</strong> Pick a company type for its <strong style="color:${C.green};">Job Special</strong> — these are permanent perks.<br>
+          <strong style="color:${C.text};">2.</strong> Look for companies with "Hiring" in their name.<br>
+          <strong style="color:${C.text};">3.</strong> Message the director <em>before</em> applying — you can only have one active application.<br>
+          <strong style="color:${C.text};">4.</strong> Tell them your work stats (MAN/INT/END) in your message.<br>
+          <strong style="color:${C.text};">5.</strong> Higher-star companies (7-10★) give better stat gains and pay.
+        </div>
+      </div>
+    `;
+
+    body.innerHTML = html;
+
+    // ── Event wiring ──
+
+    // Add application
+    const addBtn = $('#tsa-job-add');
+    if (addBtn) {
+      addBtn.addEventListener('click', () => {
+        const company = ($('#tsa-job-company') || {}).value?.trim();
+        if (!company) return;
+        const type = ($('#tsa-job-type') || {}).value || '';
+        const status = ($('#tsa-job-status') || {}).value || 'Messaged';
+        const notes = ($('#tsa-job-notes') || {}).value?.trim() || '';
+        const now = new Date();
+        const date = now.toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' });
+        const apps = getApplications();
+        apps.unshift({ company, type, status, date, notes, ts: now.getTime() });
+        saveApplications(apps);
+        renderJobs(body);
+      });
+    }
+
+    // Status change buttons
+    $$('[data-app-idx][data-new-status]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.appIdx);
+        const apps = getApplications();
+        if (apps[idx]) { apps[idx].status = btn.dataset.newStatus; saveApplications(apps); renderJobs(body); }
+      });
+    });
+
+    // Delete buttons
+    $$('[data-app-del]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.appDel);
+        const apps = getApplications();
+        apps.splice(idx, 1);
+        saveApplications(apps);
+        renderJobs(body);
+      });
+    });
+
+    // Filter pills
+    $$('#tsa-job-filter-pills .tsa-pill').forEach(pill => {
+      pill.addEventListener('click', () => {
+        GM_setValue('tsa_job_filter', pill.dataset.jf);
+        renderJobs(body);
+      });
+    });
+  }
+
   // ── Tab: Settings ──
   function renderSettings(body) {
     const key = GM_getValue('tsa_apikey', '');
@@ -1006,7 +1229,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Stock Investment Advisor</strong> v1.3.1<br>
+          <strong style="color:#ddd;">Torn Advisor</strong> v1.4.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
