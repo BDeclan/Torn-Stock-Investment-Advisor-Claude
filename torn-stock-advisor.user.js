@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.2.1
+// @version      2.2.2
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -2532,8 +2532,8 @@
   let cachedTargets = null;
   let targetsLoading = false;
   const TARGETS_URLS = [
-    'https://oran.pw/baldrstargets/data.json',
     'https://raw.githubusercontent.com/OranWeb/tc-baldrs-levelling-list/master/data.json',
+    'https://oran.pw/baldrstargets/data.json',
   ];
 
   async function fetchTargets() {
@@ -2544,12 +2544,23 @@
       try {
         const data = await new Promise((resolve, reject) => {
           GM_xmlhttpRequest({
-            method: 'GET', url, responseType: 'json',
-            onload: r => r.status === 200 ? resolve(r.response) : reject(r.status),
-            onerror: reject,
+            method: 'GET',
+            url,
+            headers: { 'Accept': 'application/json' },
+            onload: r => {
+              if (r.status === 200) {
+                try {
+                  const parsed = typeof r.response === 'object' && r.response !== null
+                    ? r.response
+                    : JSON.parse(r.responseText);
+                  resolve(parsed);
+                } catch (e) { reject('parse error'); }
+              } else { reject(r.status); }
+            },
+            onerror: e => reject(e),
           });
         });
-        if (data && typeof data === 'object') {
+        if (data && typeof data === 'object' && Object.keys(data).length > 0) {
           cachedTargets = data;
           targetsLoading = false;
           return data;
