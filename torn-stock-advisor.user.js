@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stock-Investment-Advisor-Claude
 // @namespace    torn-stock-advisor-free
-// @version      1.2.0
+// @version      1.3.0
 // @description  Calculates optimal next stock investment based on cost-to-benefit. No paywall, no external servers.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -56,65 +56,76 @@
     35: { monthly: 2000000,  tier: 'B', cat: 'Dividends' },
   };
 
-  const TIER_COLORS = { S: '#ff4466', A: '#ff8844', B: '#44aaff', C: '#88cc44', D: '#888' };
+  // Torn-native colors
+  const C = {
+    bg:      '#1e1e1e',   // Torn's main background
+    bg2:     '#2a2a2a',   // card/elevated bg
+    bg3:     '#333',      // hover/input bg
+    border:  '#3d3d3d',   // subtle borders
+    text:    '#ddd',      // primary text
+    text2:   '#999',      // secondary text
+    text3:   '#666',      // muted text
+    green:   '#7cc833',   // Torn's green
+    red:     '#d43333',   // Torn's red
+    amber:   '#e8a62e',   // warnings/gold
+    link:    '#6cb5f9',   // Torn's link blue
+  };
+  const TIER_COLORS = { S: '#d43333', A: '#e8a62e', B: '#6cb5f9', C: '#7cc833', D: '#666' };
 
   // ── Styles ──
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
     /* ── FAB ── */
     #tsa-fab {
       position: fixed;
       top: 50%;
-      left: 0;
+      right: 0;
       transform: translateY(-50%);
       z-index: 999999;
-      width: 36px;
-      height: 72px;
-      border-radius: 0 12px 12px 0;
-      background: linear-gradient(180deg, #667eea 0%, #764ba2 100%);
-      border: none;
-      border-left: none;
-      color: white;
-      font-size: 18px;
+      width: 32px;
+      height: 68px;
+      border-radius: 8px 0 0 8px;
+      background: ${C.bg2};
+      border: 1px solid ${C.border};
+      border-right: none;
+      color: ${C.green};
+      font-size: 16px;
       cursor: pointer;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 2px;
-      box-shadow: 4px 0 20px rgba(102, 126, 234, 0.3), 2px 0 8px rgba(0,0,0,0.2);
-      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      box-shadow: -2px 0 10px rgba(0,0,0,0.3);
+      transition: all 0.2s ease;
       -webkit-font-smoothing: antialiased;
-      writing-mode: vertical-rl;
     }
     #tsa-fab .fab-label {
-      font-size: 9px;
-      font-weight: 800;
-      letter-spacing: 1.5px;
+      font-size: 8px;
+      font-weight: 700;
+      letter-spacing: 1px;
       text-transform: uppercase;
       writing-mode: vertical-rl;
       text-orientation: mixed;
       transform: rotate(180deg);
-      margin-top: 4px;
+      margin-top: 3px;
+      color: ${C.text2};
     }
     #tsa-fab:hover {
-      width: 42px;
-      box-shadow: 6px 0 28px rgba(102, 126, 234, 0.5), 3px 0 12px rgba(0,0,0,0.3);
+      width: 38px;
+      background: ${C.bg3};
+      color: #8fd644;
     }
-    #tsa-fab:active { width: 34px; }
+    #tsa-fab:active { width: 30px; }
 
     /* ── Overlay ── */
     #tsa-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.45);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
+      background: rgba(0, 0, 0, 0.25);
       z-index: 1000000;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.3s ease;
+      transition: opacity 0.25s ease;
     }
     #tsa-overlay.active { opacity: 1; pointer-events: all; }
 
@@ -124,17 +135,17 @@
       top: 0;
       right: 0;
       z-index: 1000001;
-      width: 440px;
+      width: 420px;
       max-width: 92vw;
       height: 100vh;
-      background: #0c0c14;
+      background: ${C.bg};
       display: flex;
       flex-direction: column;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      color: #e0e0e8;
+      font-family: Arial, Helvetica, sans-serif;
+      color: ${C.text};
       transform: translateX(100%);
-      transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
-      box-shadow: -8px 0 40px rgba(0, 0, 0, 0.5);
+      transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      box-shadow: -4px 0 24px rgba(0, 0, 0, 0.5);
       -webkit-font-smoothing: antialiased;
     }
     #tsa-panel.active { transform: translateX(0); }
@@ -144,217 +155,210 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 20px 20px 16px;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
+      padding: 14px 16px;
+      border-bottom: 1px solid ${C.border};
+      background: ${C.bg2};
     }
     .tsa-header h2 {
       margin: 0;
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 700;
-      letter-spacing: -0.3px;
-      background: linear-gradient(135deg, #667eea, #a78bfa);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
+      color: ${C.green};
     }
     .tsa-close {
-      width: 32px;
-      height: 32px;
+      width: 28px;
+      height: 28px;
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: 8px;
-      background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.06);
-      color: #667;
-      font-size: 16px;
+      border-radius: 4px;
+      background: transparent;
+      border: 1px solid ${C.border};
+      color: ${C.text3};
+      font-size: 14px;
       cursor: pointer;
       transition: all 0.15s;
     }
-    .tsa-close:hover { background: rgba(255,255,255,0.08); color: #aaa; }
+    .tsa-close:hover { background: ${C.bg3}; color: ${C.text}; }
 
     /* ── Tabs ── */
     .tsa-tabs {
       display: flex;
-      gap: 2px;
-      padding: 0 16px;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
-      background: rgba(255,255,255,0.02);
+      gap: 0;
+      border-bottom: 1px solid ${C.border};
+      background: ${C.bg2};
     }
     .tsa-tab {
       flex: 1;
-      padding: 12px 4px 10px;
+      padding: 10px 4px 8px;
       text-align: center;
       cursor: pointer;
       border: none;
       background: none;
-      color: #556;
+      color: ${C.text3};
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.8px;
-      transition: all 0.2s;
+      letter-spacing: 0.5px;
+      transition: all 0.15s;
       border-bottom: 2px solid transparent;
       font-family: inherit;
     }
-    .tsa-tab:hover { color: #99a; }
+    .tsa-tab:hover { color: ${C.text2}; }
     .tsa-tab.active {
-      color: #a78bfa;
-      border-bottom-color: #a78bfa;
+      color: ${C.green};
+      border-bottom-color: ${C.green};
     }
 
     /* ── Body ── */
     .tsa-body {
-      padding: 16px;
+      padding: 14px;
       overflow-y: auto;
       flex: 1;
       scrollbar-width: thin;
-      scrollbar-color: rgba(255,255,255,0.1) transparent;
+      scrollbar-color: ${C.bg3} transparent;
     }
-    .tsa-body::-webkit-scrollbar { width: 6px; }
+    .tsa-body::-webkit-scrollbar { width: 5px; }
     .tsa-body::-webkit-scrollbar-track { background: transparent; }
-    .tsa-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+    .tsa-body::-webkit-scrollbar-thumb { background: ${C.bg3}; border-radius: 3px; }
 
     /* ── Summary Stats ── */
     .tsa-stats {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      margin-bottom: 20px;
+      gap: 6px;
+      margin-bottom: 16px;
     }
     .tsa-stat {
-      background: rgba(255,255,255,0.03);
-      border: 1px solid rgba(255,255,255,0.05);
-      border-radius: 12px;
-      padding: 14px;
+      background: ${C.bg2};
+      border: 1px solid ${C.border};
+      border-radius: 6px;
+      padding: 10px 12px;
     }
     .tsa-stat .label {
       font-size: 10px;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: #556;
-      margin-bottom: 6px;
+      letter-spacing: 0.5px;
+      color: ${C.text3};
+      margin-bottom: 4px;
     }
     .tsa-stat .num {
-      font-size: 18px;
-      font-weight: 800;
-      letter-spacing: -0.5px;
+      font-size: 17px;
+      font-weight: 700;
     }
-    .tsa-stat .num.purple { color: #a78bfa; }
-    .tsa-stat .num.green { color: #34d399; }
-    .tsa-stat .num.blue { color: #60a5fa; }
-    .tsa-stat .num.amber { color: #fbbf24; }
+    .tsa-stat .num.purple { color: ${C.text}; }
+    .tsa-stat .num.green { color: ${C.green}; }
+    .tsa-stat .num.blue { color: ${C.link}; }
+    .tsa-stat .num.amber { color: ${C.amber}; }
+    .tsa-stat .num.red { color: ${C.red}; }
 
     /* ── Section Headers ── */
     .tsa-section {
       display: flex;
       align-items: center;
       gap: 8px;
-      margin: 20px 0 10px;
+      margin: 18px 0 8px;
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 1px;
-      color: #556;
+      letter-spacing: 0.5px;
+      color: ${C.text2};
     }
     .tsa-section::after {
       content: '';
       flex: 1;
       height: 1px;
-      background: rgba(255,255,255,0.06);
+      background: ${C.border};
     }
 
     /* ── Stock Cards ── */
     .tsa-stock {
-      background: rgba(255,255,255,0.025);
-      border: 1px solid rgba(255,255,255,0.05);
-      border-radius: 12px;
-      padding: 14px 16px;
-      margin-bottom: 8px;
-      transition: all 0.2s;
+      background: ${C.bg2};
+      border: 1px solid ${C.border};
+      border-radius: 6px;
+      padding: 12px 14px;
+      margin-bottom: 6px;
+      transition: all 0.15s;
     }
     .tsa-stock:hover {
-      background: rgba(255,255,255,0.04);
-      border-color: rgba(255,255,255,0.08);
+      border-color: #4a4a4a;
     }
     .tsa-stock.featured {
-      border-color: rgba(167, 139, 250, 0.3);
-      background: rgba(167, 139, 250, 0.04);
-      box-shadow: 0 0 20px rgba(167, 139, 250, 0.06);
+      border-color: ${C.green};
+      border-left: 3px solid ${C.green};
     }
     .tsa-stock-head {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
     }
     .tsa-stock-name {
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 700;
-      letter-spacing: -0.2px;
-      color: #e8e8f0;
-      line-height: 1.2;
+      color: ${C.text};
+      line-height: 1.3;
     }
     .tsa-acro {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 700;
-      color: #a78bfa;
-      background: rgba(167, 139, 250, 0.1);
-      padding: 3px 8px;
-      border-radius: 6px;
+      color: ${C.green};
+      background: rgba(124, 200, 51, 0.1);
+      padding: 2px 7px;
+      border-radius: 3px;
       letter-spacing: 0.5px;
       flex-shrink: 0;
     }
     .tsa-benefit-text {
-      font-size: 12px;
-      color: #889;
-      margin-bottom: 10px;
+      font-size: 11px;
+      color: ${C.text2};
+      margin-bottom: 8px;
       line-height: 1.4;
     }
     .tsa-meta {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 2px;
+      gap: 1px;
     }
     .tsa-meta-item {
       display: flex;
       justify-content: space-between;
       font-size: 12px;
-      padding: 2px 0;
+      padding: 3px 0;
     }
-    .tsa-meta-item .k { color: #556; }
-    .tsa-meta-item .v { font-weight: 600; color: #c0c0cc; }
-    .tsa-meta-item .v.green { color: #34d399; }
-    .tsa-meta-item .v.red { color: #f87171; }
-    .tsa-meta-item .v.amber { color: #fbbf24; }
-    .tsa-meta-item .v.purple { color: #a78bfa; }
+    .tsa-meta-item .k { color: ${C.text3}; }
+    .tsa-meta-item .v { font-weight: 600; color: ${C.text}; }
+    .tsa-meta-item .v.green { color: ${C.green}; }
+    .tsa-meta-item .v.red { color: ${C.red}; }
+    .tsa-meta-item .v.amber { color: ${C.amber}; }
+    .tsa-meta-item .v.purple { color: ${C.link}; }
 
     /* ── Progress Bar ── */
     .tsa-prog-wrap {
-      margin-top: 10px;
+      margin-top: 8px;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
     .tsa-prog {
       flex: 1;
       height: 4px;
-      background: rgba(255,255,255,0.06);
+      background: ${C.bg};
       border-radius: 2px;
       overflow: hidden;
     }
     .tsa-prog-fill {
       height: 100%;
       border-radius: 2px;
-      background: linear-gradient(90deg, #667eea, #a78bfa);
-      transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+      background: ${C.green};
+      transition: width 0.5s ease;
     }
     .tsa-prog-pct {
       font-size: 11px;
       font-weight: 700;
-      color: #a78bfa;
-      min-width: 40px;
+      color: ${C.green};
+      min-width: 36px;
       text-align: right;
     }
 
@@ -363,24 +367,24 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      margin-top: 10px;
-      padding: 10px 14px;
-      border-radius: 8px;
+      margin-top: 8px;
+      padding: 8px 12px;
+      border-radius: 4px;
       font-size: 12px;
       font-weight: 600;
     }
     .tsa-cta.can-buy {
-      background: rgba(52, 211, 153, 0.08);
-      border: 1px solid rgba(52, 211, 153, 0.15);
-      color: #34d399;
+      background: rgba(124, 200, 51, 0.08);
+      border: 1px solid rgba(124, 200, 51, 0.2);
+      color: ${C.green};
     }
     .tsa-cta.need-more {
-      background: rgba(248, 113, 113, 0.06);
-      border: 1px solid rgba(248, 113, 113, 0.1);
-      color: #889;
+      background: rgba(212, 51, 51, 0.06);
+      border: 1px solid rgba(212, 51, 51, 0.12);
+      color: ${C.text2};
     }
     .tsa-cta a {
-      color: #a78bfa;
+      color: ${C.link};
       text-decoration: none;
       font-weight: 700;
     }
@@ -391,9 +395,9 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 20px;
-      height: 20px;
-      border-radius: 5px;
+      width: 18px;
+      height: 18px;
+      border-radius: 3px;
       font-size: 10px;
       font-weight: 800;
       flex-shrink: 0;
@@ -401,85 +405,84 @@
 
     /* ── Status Badges ── */
     .tsa-status {
-      font-size: 10px;
+      font-size: 9px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      padding: 3px 8px;
-      border-radius: 6px;
+      padding: 2px 6px;
+      border-radius: 3px;
     }
     .tsa-status.owned {
-      background: rgba(52, 211, 153, 0.1);
-      color: #34d399;
+      background: rgba(124, 200, 51, 0.12);
+      color: ${C.green};
     }
     .tsa-status.partial {
-      background: rgba(251, 191, 36, 0.1);
-      color: #fbbf24;
+      background: rgba(232, 166, 46, 0.12);
+      color: ${C.amber};
     }
     .tsa-status.none {
       background: rgba(255,255,255,0.04);
-      color: #556;
+      color: ${C.text3};
     }
 
     /* ── Settings ── */
-    .tsa-field { margin-bottom: 16px; }
+    .tsa-field { margin-bottom: 14px; }
     .tsa-field label {
       display: block;
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: #556;
-      margin-bottom: 8px;
+      letter-spacing: 0.5px;
+      color: ${C.text3};
+      margin-bottom: 6px;
     }
     .tsa-input {
       width: 100%;
-      padding: 12px 14px;
-      background: rgba(255,255,255,0.03);
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 10px;
-      color: #e0e0e8;
-      font-size: 14px;
+      padding: 10px 12px;
+      background: ${C.bg3};
+      border: 1px solid ${C.border};
+      border-radius: 4px;
+      color: ${C.text};
+      font-size: 13px;
       font-family: inherit;
       outline: none;
       transition: border-color 0.2s;
       box-sizing: border-box;
     }
-    .tsa-input:focus { border-color: rgba(167, 139, 250, 0.4); }
+    .tsa-input:focus { border-color: ${C.green}; }
     .tsa-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 10px 20px;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: white;
+      padding: 8px 16px;
+      background: ${C.green};
+      color: #111;
       border: none;
-      border-radius: 10px;
+      border-radius: 4px;
       cursor: pointer;
       font-weight: 700;
-      font-size: 13px;
+      font-size: 12px;
       font-family: inherit;
-      transition: all 0.2s;
-      letter-spacing: -0.1px;
+      transition: all 0.15s;
     }
-    .tsa-btn:hover { transform: translateY(-1px); box-shadow: 0 4px 16px rgba(102, 126, 234, 0.3); }
-    .tsa-btn:active { transform: translateY(0); }
+    .tsa-btn:hover { background: #8fd644; }
+    .tsa-btn:active { background: #6eb02a; }
     .tsa-btn-ghost {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 10px 16px;
-      background: rgba(255,255,255,0.04);
-      color: #aab;
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 10px;
+      padding: 8px 14px;
+      background: ${C.bg3};
+      color: ${C.text2};
+      border: 1px solid ${C.border};
+      border-radius: 4px;
       cursor: pointer;
       font-weight: 600;
-      font-size: 13px;
+      font-size: 12px;
       font-family: inherit;
       transition: all 0.15s;
     }
-    .tsa-btn-ghost:hover { background: rgba(255,255,255,0.06); color: #ccc; }
+    .tsa-btn-ghost:hover { background: #3a3a3a; color: ${C.text}; }
 
     /* ── Loading ── */
     .tsa-loading {
@@ -488,15 +491,15 @@
       align-items: center;
       justify-content: center;
       padding: 60px 20px;
-      gap: 16px;
-      color: #556;
+      gap: 14px;
+      color: ${C.text3};
       font-size: 13px;
     }
     .tsa-spinner {
-      width: 28px;
-      height: 28px;
-      border: 2.5px solid rgba(255,255,255,0.06);
-      border-top-color: #a78bfa;
+      width: 24px;
+      height: 24px;
+      border: 2.5px solid ${C.border};
+      border-top-color: ${C.green};
       border-radius: 50%;
       animation: tsa-spin 0.7s linear infinite;
     }
@@ -506,36 +509,36 @@
     .tsa-empty {
       text-align: center;
       padding: 40px 20px;
-      color: #445;
+      color: ${C.text3};
       font-size: 13px;
       line-height: 1.6;
     }
-    .tsa-empty .icon { font-size: 32px; margin-bottom: 12px; }
+    .tsa-empty .icon { font-size: 28px; margin-bottom: 10px; }
 
     /* ── Sort pills ── */
     .tsa-pills {
       display: flex;
       gap: 4px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       flex-wrap: wrap;
     }
     .tsa-pill {
-      padding: 6px 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(255,255,255,0.06);
-      background: rgba(255,255,255,0.02);
-      color: #667;
+      padding: 5px 10px;
+      border-radius: 3px;
+      border: 1px solid ${C.border};
+      background: ${C.bg2};
+      color: ${C.text3};
       font-size: 11px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.15s;
       font-family: inherit;
     }
-    .tsa-pill:hover { background: rgba(255,255,255,0.05); color: #99a; }
+    .tsa-pill:hover { background: ${C.bg3}; color: ${C.text2}; }
     .tsa-pill.active {
-      background: rgba(167, 139, 250, 0.1);
-      border-color: rgba(167, 139, 250, 0.2);
-      color: #a78bfa;
+      background: rgba(124, 200, 51, 0.1);
+      border-color: rgba(124, 200, 51, 0.3);
+      color: ${C.green};
     }
 
     /* ── Refresh ── */
@@ -545,15 +548,15 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: 8px;
-      background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.06);
-      color: #556;
+      border-radius: 4px;
+      background: transparent;
+      border: 1px solid ${C.border};
+      color: ${C.text3};
       font-size: 14px;
       cursor: pointer;
-      transition: all 0.2s;
+      transition: all 0.15s;
     }
-    .tsa-refresh:hover { background: rgba(255,255,255,0.08); color: #a78bfa; }
+    .tsa-refresh:hover { background: ${C.bg3}; color: ${C.green}; }
     .tsa-refresh.spinning { animation: tsa-spin 0.7s linear infinite; }
   `;
 
@@ -986,7 +989,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#e0e0e8;">Torn Stock Advisor</strong> v1.1.0<br>
+          <strong style="color:#ddd;">Stock Investment Advisor</strong> v1.3.0<br>
           Free & open source. No paywall, no external servers.<br><br>
           Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
           and recommends where to invest next. Monthly values are conservative estimates —
