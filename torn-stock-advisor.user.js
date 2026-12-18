@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.4.0
+// @version      2.5.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -1059,6 +1059,7 @@
   let cachedCooldowns = null;
   let cachedProfile = null;
   let cachedBattleStats = null;
+  let cachedLevelProgress = null; // { current, max, percentage } captured from Torn's own page
   let lastUpdated = null;
   let currentSection = 'dashboard';
   let currentSubTab = { dashboard: 'overview', stocks: 'recommend', jobs: 'find', settings: null };
@@ -1375,18 +1376,35 @@
     // ── Player Card + Bars (combined) ──
     html += `<div class="tsa-stock" style="border-left:3px solid ${C.green};padding:12px 14px;">`;
 
+    // Try to scrape level progress from page DOM
+    scrapeLevelProgress();
+    const lvlPct = cachedLevelProgress ? cachedLevelProgress.percentage : null;
+
     // Top row: name + networth
     const totalNW = nw.networth ? nw.networth.total || 0 : 0;
-    html += `<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;">
+    html += `<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:${lvlPct !== null ? '6' : '10'}px;">
       <div>
         <div style="font-size:15px;font-weight:700;color:${C.text};">${p.name || 'Player'}</div>
-        <div style="font-size:10px;color:${C.text3};margin-top:1px;">Lvl ${p.level || '?'} · ${p.rank || ''}</div>
+        <div style="font-size:10px;color:${C.text3};margin-top:1px;">Level ${p.level || '?'} · ${p.rank || ''}</div>
       </div>
       <div style="text-align:right;">
         <div style="font-size:9px;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;">Networth</div>
         <div style="font-size:16px;font-weight:700;color:${C.green};">${fmt(totalNW)}</div>
       </div>
     </div>`;
+
+    // Level progress bar
+    if (lvlPct !== null) {
+      html += `<div style="margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="font-size:9px;font-weight:600;color:${C.text3};">Level ${p.level || '?'} → ${(p.level || 0) + 1}</span>
+          <span style="font-size:9px;font-weight:700;color:${C.amber};">${lvlPct.toFixed(1)}%</span>
+        </div>
+        <div style="height:6px;background:${C.bg};border-radius:3px;overflow:hidden;">
+          <div style="height:100%;width:${lvlPct.toFixed(1)}%;background:linear-gradient(90deg, ${C.amber}, ${C.green});border-radius:3px;transition:width 0.3s;"></div>
+        </div>
+      </div>`;
+    }
 
     // Status bars - compact inline
     if (bars.energy || bars.nerve || bars.happy || bars.life) {
@@ -2560,6 +2578,10 @@
           if (url.includes('joblist') || url.includes('corpinfo') || url.includes('company') || url.includes('job')) {
             parseAjaxResponse(this.responseText, url);
           }
+          // Capture level/XP progress from Torn's sidebar or page data
+          if (url.includes('sidebarAjaxAction') || url.includes('page.php') || url.includes('index.php') || url.includes('getSidebarData') || url.includes('step=getNotifications')) {
+            parseLevelData(this.responseText);
+          }
         } catch(e) {}
       });
       return origSend.apply(this, args);
@@ -2570,14 +2592,81 @@
     window.fetch = function(input, init) {
       const url = typeof input === 'string' ? input : input.url;
       return origFetch.apply(this, arguments).then(response => {
+        const cloned = response.clone();
         if (url && (url.includes('joblist') || url.includes('corpinfo') || url.includes('company'))) {
-          response.clone().text().then(text => {
+          cloned.text().then(text => {
             try { parseAjaxResponse(text, url); } catch(e) {}
+          });
+        }
+        if (url && (url.includes('sidebarAjaxAction') || url.includes('getSidebarData') || url.includes('step=getNotifications'))) {
+          response.clone().text().then(text => {
+            try { parseLevelData(text); } catch(e) {}
           });
         }
         return response;
       });
     };
+  }
+
+  function parseLevelData(text) {
+    if (!text || text.length < 10) return;
+    try {
+      // Try JSON response first
+      const data = JSON.parse(text);
+      // Look for level/XP fields in various response shapes
+      if (data.levelProgress !== undefined) {
+        cachedLevelProgress = { percentage: data.levelProgress };
+      }
+      if (data.user && data.user.levelProgress !== undefined) {
+        cachedLevelProgress = { percentage: data.user.levelProgress };
+      }
+      // Some responses have xpProgress or similar
+      if (data.xpProgress !== undefined) {
+        cachedLevelProgress = { percentage: data.xpProgress };
+      }
+    } catch(e) {
+      // Try to find percentage in HTML response (Torn sometimes embeds it in the page)
+      const match = text.match(/level[_-]?progress[^"]*"[^"]*?(\d+(?:\.\d+)?)\s*%/i) ||
+                    text.match(/xp[_-]?bar[^"]*width:\s*(\d+(?:\.\d+)?)%/i) ||
+                    text.match(/progress__value[^"]*width:\s*(\d+(?:\.\d+)?)%/i);
+      if (match) {
+        cachedLevelProgress = { percentage: parseFloat(match[1]) };
+      }
+    }
+  }
+
+  // Also try to read XP bar from the page DOM directly
+  function scrapeLevelProgress() {
+    try {
+      // Torn shows the XP bar in the sidebar — try common selectors
+      const selectors = [
+        '#barLevel .bar-colored-fill___QjYwM',
+        '#barLevel [class*="bar-colored-fill"]',
+        '[class*="level"] [class*="progress"] [class*="fill"]',
+        '#barLevel .progress-bar',
+        '.level-progress-bar',
+        '[class*="levelProgressBar"]',
+      ];
+      for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (el) {
+          const width = el.style.width;
+          if (width && width.includes('%')) {
+            cachedLevelProgress = { percentage: parseFloat(width) };
+            return;
+          }
+          // Try computed width ratio
+          const parent = el.parentElement;
+          if (parent && parent.offsetWidth > 0) {
+            const pct = (el.offsetWidth / parent.offsetWidth) * 100;
+            if (pct > 0 && pct <= 100) {
+              cachedLevelProgress = { percentage: pct };
+              return;
+            }
+          }
+        }
+      }
+    } catch(e) {}
   }
 
   function parseAjaxResponse(text, url) {
@@ -3395,6 +3484,9 @@
     createTimerBar();
     setupApplicationWatcher();
     setupJobPageScanner();
+    // Try to scrape level progress after page finishes rendering
+    setTimeout(scrapeLevelProgress, 3000);
+    setTimeout(scrapeLevelProgress, 8000);
   }
 
   if (document.readyState === 'loading') {
