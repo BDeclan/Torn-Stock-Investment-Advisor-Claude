@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.7.0
+// @version      2.7.1
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -1217,7 +1217,10 @@
       { id: 'planner',  label: 'Planner' },
       { id: 'items',    label: 'All Items' },
     ],
-    targets: [],
+    targets: [
+      { id: 'recommended', label: 'For You' },
+      { id: 'browse',      label: 'Browse' },
+    ],
     settings: [],
   };
 
@@ -1265,7 +1268,9 @@
     }
 
     if (currentSection === 'targets') {
-      renderTargets(body);
+      const sub = currentSubTab.targets || 'recommended';
+      if (sub === 'recommended') renderTargetsRecommended(body);
+      else renderTargets(body);
       return;
     }
 
@@ -3040,6 +3045,76 @@
     search: '',
     lastAction: 'all', // all, 7, 30, 90, 180, 365
   };
+
+  async function renderTargetsRecommended(body) {
+    body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading targets…</div>`;
+
+    const data = await fetchTargets();
+    if (!data) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">🎯</div>Could not load target list.</div>`;
+      return;
+    }
+
+    const all = flattenTargets(data);
+    const myTotal = cachedBattleStats
+      ? (cachedBattleStats.strength || 0) + (cachedBattleStats.defense || 0) + (cachedBattleStats.speed || 0) + (cachedBattleStats.dexterity || 0)
+      : 0;
+
+    let html = '';
+
+    // Stats banner
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.link};padding:10px 14px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <span style="font-size:12px;font-weight:700;color:${C.text};">Your Battle Stats</span>
+          <span style="font-size:10px;color:${C.text3};margin-left:6px;">(2x safety ratio)</span>
+        </div>
+        <span style="font-size:16px;font-weight:700;color:${C.link};">${myTotal > 0 ? myTotal.toLocaleString() : 'Unknown'}</span>
+      </div>
+      ${myTotal === 0 ? `<div style="font-size:10px;color:${C.amber};margin-top:4px;">⚠️ Battle stats not loaded. Use a Limited+ API key, then refresh.</div>` : ''}
+    </div>`;
+
+    const safetyRatio = 2.0;
+    const beatable = myTotal > 0
+      ? all.filter(t => myTotal >= t.total * safetyRatio).sort((a, b) => b.level - a.level)
+      : all.sort((a, b) => b.level - a.level);
+
+    if (myTotal > 0 && beatable.length === 0) {
+      html += `<div class="tsa-empty"><div class="icon">💪</div>
+        No easy targets found for your stats yet.<br>
+        <span style="font-size:10px;color:${C.text3};">Keep training! You need ~2x a target's total stats to safely beat them.</span>
+      </div>`;
+    } else {
+      const highXP = beatable.filter(t => t.level >= 25);
+      const medXP = beatable.filter(t => t.level >= 15 && t.level < 25);
+      const lowXP = beatable.filter(t => t.level < 15);
+
+      if (highXP.length > 0) {
+        html += `<div class="tsa-section">⭐ High XP (Level 25+) — ${highXP.length} targets</div>`;
+        for (const t of highXP.slice(0, 25)) html += targetCard(t, myTotal);
+        if (highXP.length > 25) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${highXP.length - 25} more — use Browse tab</div>`;
+      }
+      if (medXP.length > 0) {
+        html += `<div class="tsa-section">🎯 Medium XP (Level 15-24) — ${medXP.length} targets</div>`;
+        for (const t of medXP.slice(0, 20)) html += targetCard(t, myTotal);
+        if (medXP.length > 20) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${medXP.length - 20} more</div>`;
+      }
+      if (lowXP.length > 0) {
+        html += `<div class="tsa-section">📋 Low XP (Under 15) — ${lowXP.length} targets</div>`;
+        for (const t of lowXP.slice(0, 10)) html += targetCard(t, myTotal);
+        if (lowXP.length > 10) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${lowXP.length - 10} more</div>`;
+      }
+
+      html += `<div style="font-size:11px;color:${C.text};text-align:center;margin-top:12px;font-weight:600;">${beatable.length} targets${myTotal > 0 ? ' you can beat' : ' total'}</div>`;
+    }
+
+    html += `<div style="font-size:9px;color:${C.text3};margin-top:12px;line-height:1.5;text-align:center;">
+      Data from <a href="https://oran.pw/baldrstargets/" target="_blank" style="color:${C.link};">Baldr's Levelling List</a>.
+      Attack & leave in street for max XP.
+    </div>`;
+
+    body.innerHTML = html;
+  }
 
   async function renderTargets(body) {
     body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading targets…</div>`;
