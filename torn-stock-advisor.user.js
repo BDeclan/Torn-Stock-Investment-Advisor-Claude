@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.9.2
+// @version      2.9.3
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -3666,16 +3666,21 @@
 
   async function fetchMarketListings(itemId) {
     try {
-      // market/{id}?selections=itemmarket returns current listings
+      // Uses the existing apiCall helper which handles GM_xmlhttpRequest properly
+      // market/{id}?selections=itemmarket&bazaar returns current listings from both markets
       const key = GM_getValue('tsa_apikey', '');
       if (!key) return null;
+      const url = `https://api.torn.com/market/${itemId}?selections=itemmarket,bazaar&key=${key}`;
       return await new Promise((resolve, reject) => {
         GM_xmlhttpRequest({
           method: 'GET',
-          url: `https://api.torn.com/market/${itemId}?selections=itemmarket&key=${key}`,
-          onload: r => {
+          url,
+          headers: { 'Accept': 'application/json' },
+          onload(r) {
             try {
-              const d = JSON.parse(r.responseText);
+              const d = typeof r.response === 'object' && r.response !== null
+                ? r.response
+                : JSON.parse(r.responseText);
               if (d.error) reject(d.error);
               else resolve(d);
             } catch(e) { reject(e); }
@@ -3849,7 +3854,7 @@
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
         <span style="font-size:9px;color:${C.text3};">▶ Tap for live market listings</span>
-        <a href="https://www.torn.com/imarket.php#/p=shop&step=shop&type=&searchname=${encodeURIComponent(item.name)}" target="_blank" class="tsa-pill tsa-market-link" style="text-decoration:none;color:${C.link};font-size:9px;padding:2px 8px;">Open Market</a>
+        <a href="https://www.torn.com/page.php?sid=ItemMarket#/market/view=search&itemID=${item.id}" target="_blank" class="tsa-pill tsa-market-link" style="text-decoration:none;color:${C.link};font-size:9px;padding:2px 8px;">Open Market</a>
       </div>
       <div class="tsa-listings-detail" data-listings-for="${item.id}" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid ${C.border};"></div>
     </div>`;
@@ -3888,33 +3893,55 @@
 
       try {
         const data = await fetchMarketListings(itemId);
-        if (!data || !data.itemmarket) {
-          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No market listings found.</div>`;
+        if (!data) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">API error — check your key.</div>`;
           return;
         }
 
-        const listings = Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket);
-        if (listings.length === 0) {
-          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings currently available.</div>`;
-          return;
-        }
+        let lhtml = '';
 
-        listings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
-        const cheapest = listings[0].cost || 0;
-
-        let lhtml = `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
-          📊 Item Market — ${listings.length} listing${listings.length !== 1 ? 's' : ''}
-        </div>`;
-
-        for (const l of listings.slice(0, 5)) {
-          const isCheapest = l.cost === cheapest;
-          lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? 'font-weight:700;' : ''}">
-            <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
-            <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
+        // Item Market listings
+        const imListings = data.itemmarket ? (Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket)) : [];
+        if (imListings.length > 0) {
+          imListings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
+          const cheapest = imListings[0].cost || 0;
+          lhtml += `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
+            📊 Item Market — ${imListings.length} listing${imListings.length !== 1 ? 's' : ''}
           </div>`;
+          for (const l of imListings.slice(0, 5)) {
+            const isCheapest = l.cost === cheapest;
+            lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? 'font-weight:700;' : ''}">
+              <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
+              <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
+            </div>`;
+          }
+          if (imListings.length > 5) {
+            lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${imListings.length - 5} more on market</div>`;
+          }
+        } else {
+          lhtml += `<div style="font-size:10px;color:${C.text3};padding:2px 0;">📊 No item market listings</div>`;
         }
-        if (listings.length > 5) {
-          lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${listings.length - 5} more listings</div>`;
+
+        // Bazaar listings
+        const bzListings = data.bazaar ? (Array.isArray(data.bazaar) ? data.bazaar : Object.values(data.bazaar)) : [];
+        if (bzListings.length > 0) {
+          bzListings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
+          lhtml += `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin:6px 0 4px;">
+            🏪 Bazaar — ${bzListings.length} listing${bzListings.length !== 1 ? 's' : ''}
+          </div>`;
+          for (const l of bzListings.slice(0, 3)) {
+            lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;">
+              <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
+              <span style="font-size:11px;color:${C.amber};">${fmt(l.cost || 0)}</span>
+            </div>`;
+          }
+          if (bzListings.length > 3) {
+            lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${bzListings.length - 3} more in bazaars</div>`;
+          }
+        }
+
+        if (imListings.length === 0 && bzListings.length === 0) {
+          lhtml = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings found on market or bazaars.</div>`;
         }
 
         detail.innerHTML = lhtml;
