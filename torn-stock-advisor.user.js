@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.6.0
+// @version      2.7.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -2960,6 +2960,75 @@
     return all;
   }
 
+  // ── Target Last Action Cache ──
+  function getTargetStatusCache() {
+    try { return JSON.parse(GM_getValue('tsa_target_status', '{}')); } catch { return {}; }
+  }
+  function saveTargetStatusCache(cache) {
+    GM_setValue('tsa_target_status', JSON.stringify(cache));
+  }
+
+  let targetScanRunning = false;
+
+  async function scanTargetStatus(ids, onProgress, onDone) {
+    if (targetScanRunning) return;
+    targetScanRunning = true;
+    const cache = getTargetStatusCache();
+    const key = GM_getValue('tsa_apikey', '');
+    if (!key) { targetScanRunning = false; onDone(); return; }
+
+    let done = 0;
+    for (const id of ids) {
+      try {
+        const data = await new Promise((resolve, reject) => {
+          GM_xmlhttpRequest({
+            method: 'GET',
+            url: `https://api.torn.com/user/${id}?selections=profile&key=${key}`,
+            onload: r => {
+              try { resolve(JSON.parse(r.responseText)); }
+              catch { reject('parse'); }
+            },
+            onerror: reject,
+          });
+        });
+        if (data && !data.error) {
+          cache[id] = {
+            lastAction: data.last_action ? data.last_action.timestamp : null,
+            status: data.status ? (data.status[0] || data.status.state || '') : '',
+            scanned: Date.now(),
+          };
+        } else if (data && data.error) {
+          // Rate limited or key error — stop scanning
+          if (data.error.code === 5) { break; }
+        }
+      } catch (_) {}
+      done++;
+      onProgress(done, ids.length);
+      // Rate limit: ~2 per second = max 120/min, leave room for other calls
+      await new Promise(r => setTimeout(r, 600));
+    }
+    saveTargetStatusCache(cache);
+    targetScanRunning = false;
+    onDone();
+  }
+
+  function getLastActionDays(id) {
+    const cache = getTargetStatusCache();
+    const entry = cache[id];
+    if (!entry || !entry.lastAction) return null;
+    const days = (Date.now() / 1000 - entry.lastAction) / 86400;
+    return Math.floor(days);
+  }
+
+  function lastActionLabel(days) {
+    if (days === null) return null;
+    if (days >= 365) return `${Math.floor(days / 365)}y+ ago`;
+    if (days >= 30) return `${Math.floor(days / 30)}mo ago`;
+    if (days >= 7) return `${Math.floor(days / 7)}w ago`;
+    if (days >= 1) return `${days}d ago`;
+    return 'Today';
+  }
+
   // Saved filter state
   let targetFilters = {
     minLevel: 0,
@@ -2969,6 +3038,7 @@
     list: 'all',
     difficulty: 'all', // all, easy, safe, beatable, risky
     search: '',
+    lastAction: 'all', // all, 7, 30, 90, 180, 365
   };
 
   async function renderTargets(body) {
@@ -3048,6 +3118,7 @@
             <option value="stats-asc" ${f.sort === 'stats-asc' ? 'selected' : ''}>Stats (low → high)</option>
             <option value="stats-desc" ${f.sort === 'stats-desc' ? 'selected' : ''}>Stats (high → low)</option>
             <option value="ratio-desc" ${f.sort === 'ratio-desc' ? 'selected' : ''}>Easiest first</option>
+            <option value="inactive-desc" ${f.sort === 'inactive-desc' ? 'selected' : ''}>Most inactive</option>
           </select>
         </div>
         <div>
@@ -3058,6 +3129,26 @@
           </select>
         </div>
       </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">Last Active</label>
+          <select class="tsa-input" id="tsa-tgt-lastaction" style="padding:5px 8px;font-size:11px;appearance:auto;width:100%;box-sizing:border-box;">
+            <option value="all" ${f.lastAction === 'all' ? 'selected' : ''}>Any / Not Scanned</option>
+            <option value="7" ${f.lastAction === '7' ? 'selected' : ''}>1 week+ inactive</option>
+            <option value="30" ${f.lastAction === '30' ? 'selected' : ''}>1 month+ inactive</option>
+            <option value="90" ${f.lastAction === '90' ? 'selected' : ''}>3 months+ inactive</option>
+            <option value="180" ${f.lastAction === '180' ? 'selected' : ''}>6 months+ inactive</option>
+            <option value="365" ${f.lastAction === '365' ? 'selected' : ''}>1 year+ inactive</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:end;">
+          <button class="tsa-btn" id="tsa-tgt-scan" style="width:100%;font-size:10px;padding:6px 8px;">
+            ${targetScanRunning ? '⏳ Scanning…' : '🔍 Scan Status'}
+          </button>
+        </div>
+      </div>
+      <div id="tsa-scan-progress" style="font-size:9px;color:${C.text3};margin-top:4px;"></div>
     </div>`;
 
     // ── Apply Filters ──
@@ -3096,6 +3187,15 @@
       });
     }
 
+    // Last action filter
+    if (f.lastAction !== 'all') {
+      const minDays = parseInt(f.lastAction);
+      filtered = filtered.filter(t => {
+        const days = getLastActionDays(t.id);
+        return days !== null && days >= minDays;
+      });
+    }
+
     // Sort
     switch (f.sort) {
       case 'level-desc': filtered.sort((a, b) => b.level - a.level); break;
@@ -3103,12 +3203,20 @@
       case 'stats-asc':  filtered.sort((a, b) => a.total - b.total); break;
       case 'stats-desc': filtered.sort((a, b) => b.total - a.total); break;
       case 'ratio-desc':
-        if (myTotal > 0) filtered.sort((a, b) => (b.total > 0 ? myTotal / b.total : 0) - (a.total > 0 ? myTotal / a.total : 0));
-        // For easiest first, reverse — we want highest ratio (weakest targets) first
         if (myTotal > 0) filtered.sort((a, b) => {
           const ra = a.total > 0 ? myTotal / a.total : 999;
           const rb = b.total > 0 ? myTotal / b.total : 999;
           return rb - ra;
+        });
+        break;
+      case 'inactive-desc':
+        filtered.sort((a, b) => {
+          const da = getLastActionDays(a.id);
+          const db = getLastActionDays(b.id);
+          if (da === null && db === null) return 0;
+          if (da === null) return 1;
+          if (db === null) return -1;
+          return db - da;
         });
         break;
     }
@@ -3146,10 +3254,11 @@
       targetFilters.sort = ($('#tsa-tgt-sort') || {}).value || 'level-desc';
       targetFilters.list = ($('#tsa-tgt-list') || {}).value || 'all';
       targetFilters.difficulty = ($('#tsa-tgt-diff') || {}).value || 'all';
+      targetFilters.lastAction = ($('#tsa-tgt-lastaction') || {}).value || 'all';
       renderTargets(body);
     };
 
-    ['tsa-tgt-sort', 'tsa-tgt-list', 'tsa-tgt-diff'].forEach(id => {
+    ['tsa-tgt-sort', 'tsa-tgt-list', 'tsa-tgt-diff', 'tsa-tgt-lastaction'].forEach(id => {
       $(`#${id}`)?.addEventListener('change', rebind);
     });
     ['tsa-tgt-minlvl', 'tsa-tgt-maxlvl', 'tsa-tgt-maxstats'].forEach(id => {
@@ -3160,6 +3269,35 @@
     $('#tsa-tgt-search')?.addEventListener('input', () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(rebind, 400);
+    });
+
+    // Scan button
+    $('#tsa-tgt-scan')?.addEventListener('click', () => {
+      if (targetScanRunning) return;
+      const idsToScan = filtered.slice(0, 50).map(t => t.id);
+      const cache = getTargetStatusCache();
+      // Skip targets scanned in the last 24 hours
+      const fresh = idsToScan.filter(id => {
+        const entry = cache[id];
+        return !entry || !entry.scanned || (Date.now() - entry.scanned > 86400000);
+      });
+      if (fresh.length === 0) {
+        const prog = $('#tsa-scan-progress');
+        if (prog) prog.innerHTML = `<span style="color:${C.green};">✓ All ${idsToScan.length} targets already scanned in the last 24h.</span>`;
+        return;
+      }
+      const prog = $('#tsa-scan-progress');
+      if (prog) prog.textContent = `Scanning 0/${fresh.length}… (uses 1 API call per target)`;
+
+      scanTargetStatus(fresh,
+        (done, total) => {
+          const p = $('#tsa-scan-progress');
+          if (p) p.textContent = `Scanning ${done}/${total}…`;
+        },
+        () => {
+          renderTargets(body);
+        }
+      );
     });
   }
 
@@ -3172,13 +3310,18 @@
     else if (ratio >= 2) { diffColor = C.amber; diffLabel = 'Beatable'; }
     else if (ratio > 0) { diffColor = C.red; diffLabel = 'Risky'; }
 
+    const inactiveDays = getLastActionDays(t.id);
+    const inactiveLabel = lastActionLabel(inactiveDays);
+    const inactiveColor = inactiveDays === null ? C.text3 : inactiveDays >= 365 ? C.green : inactiveDays >= 90 ? '#7cc833' : inactiveDays >= 30 ? C.amber : C.red;
+
     return `<div class="tsa-stock" style="padding:8px 12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div>
           <a href="https://www.torn.com/profiles.php?XID=${t.id}" target="_blank" style="font-size:12px;font-weight:600;color:${C.link};text-decoration:none;">${t.name}</a>
           <span style="font-size:10px;color:${C.text3};margin-left:6px;">Lv ${t.level}</span>
         </div>
-        <div style="display:flex;gap:6px;align-items:center;">
+        <div style="display:flex;gap:4px;align-items:center;">
+          ${inactiveLabel ? `<span style="font-size:8px;color:${inactiveColor};font-weight:600;">${inactiveLabel}</span>` : ''}
           ${diffLabel ? `<span class="tsa-status" style="background:${diffColor}18;color:${diffColor};font-size:9px;">${diffLabel}</span>` : ''}
           <a href="https://www.torn.com/loader.php?sid=attack&user2ID=${t.id}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.red};font-size:9px;padding:2px 8px;">Attack</a>
         </div>
