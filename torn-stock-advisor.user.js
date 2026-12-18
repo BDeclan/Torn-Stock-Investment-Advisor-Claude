@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.5.0
+// @version      2.6.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -1217,10 +1217,7 @@
       { id: 'planner',  label: 'Planner' },
       { id: 'items',    label: 'All Items' },
     ],
-    targets: [
-      { id: 'recommended', label: 'For You' },
-      { id: 'all',         label: 'All Targets' },
-    ],
+    targets: [],
     settings: [],
   };
 
@@ -1268,8 +1265,7 @@
     }
 
     if (currentSection === 'targets') {
-      const sub = currentSubTab.targets || 'recommended';
-      renderTargets(body, sub);
+      renderTargets(body);
       return;
     }
 
@@ -2964,7 +2960,18 @@
     return all;
   }
 
-  async function renderTargets(body, sub) {
+  // Saved filter state
+  let targetFilters = {
+    minLevel: 0,
+    maxLevel: 100,
+    maxStats: 0,       // 0 = no limit
+    sort: 'level-desc',
+    list: 'all',
+    difficulty: 'all', // all, easy, safe, beatable, risky
+    search: '',
+  };
+
+  async function renderTargets(body) {
     body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading targets…</div>`;
 
     const data = await fetchTargets();
@@ -2977,88 +2984,149 @@
     }
 
     const all = flattenTargets(data);
+    const listNames = Object.keys(data);
     const myTotal = cachedBattleStats
       ? (cachedBattleStats.strength || 0) + (cachedBattleStats.defense || 0) + (cachedBattleStats.speed || 0) + (cachedBattleStats.dexterity || 0)
       : 0;
+    const f = targetFilters;
 
     let html = '';
 
-    if (sub === 'recommended') {
-      // Filter to targets your stats should beat (your total > 2x their total as safety margin)
-      const safetyRatio = 2.0;
-      const beatable = myTotal > 0
-        ? all.filter(t => myTotal >= t.total * safetyRatio).sort((a, b) => b.level - a.level)
-        : [];
-
-      // Your stats banner
-      html += `<div class="tsa-stock" style="border-left:3px solid ${C.link};padding:10px 14px;margin-bottom:8px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <div>
-            <span style="font-size:12px;font-weight:700;color:${C.text};">Your Battle Stats</span>
-            <span style="font-size:10px;color:${C.text3};margin-left:6px;">(2x safety ratio)</span>
-          </div>
-          <span style="font-size:16px;font-weight:700;color:${C.link};">${myTotal > 0 ? myTotal.toLocaleString() : 'Unknown'}</span>
+    // ── Your Stats Banner ──
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.link};padding:10px 14px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <span style="font-size:12px;font-weight:700;color:${C.text};">Your Battle Stats</span>
         </div>
-        ${myTotal === 0 ? `<div style="font-size:10px;color:${C.amber};margin-top:4px;">⚠️ Battle stats not loaded. Make sure your API key has at least Limited access, then refresh.</div>` : ''}
+        <span style="font-size:16px;font-weight:700;color:${C.link};">${myTotal > 0 ? myTotal.toLocaleString() : 'Unknown'}</span>
+      </div>
+      ${myTotal === 0 ? `<div style="font-size:10px;color:${C.amber};margin-top:4px;">⚠️ Stats not loaded — difficulty labels won't show. Use a Limited+ API key.</div>` : ''}
+    </div>`;
+
+    // ── Filter Controls ──
+    html += `<div class="tsa-stock" style="padding:10px 12px;margin-bottom:6px;">
+      <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">Filters</div>
+
+      <div style="margin-bottom:6px;">
+        <input type="text" class="tsa-input" id="tsa-tgt-search" placeholder="Search by name…" value="${f.search}" style="padding:6px 8px;font-size:11px;width:100%;box-sizing:border-box;" />
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">Min Level</label>
+          <input type="number" class="tsa-input" id="tsa-tgt-minlvl" value="${f.minLevel}" min="0" max="100" style="padding:5px 8px;font-size:11px;width:100%;box-sizing:border-box;" />
+        </div>
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">Max Level</label>
+          <input type="number" class="tsa-input" id="tsa-tgt-maxlvl" value="${f.maxLevel}" min="0" max="100" style="padding:5px 8px;font-size:11px;width:100%;box-sizing:border-box;" />
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">Max Total Stats</label>
+          <input type="number" class="tsa-input" id="tsa-tgt-maxstats" value="${f.maxStats || ''}" min="0" placeholder="No limit" style="padding:5px 8px;font-size:11px;width:100%;box-sizing:border-box;" />
+        </div>
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">Difficulty</label>
+          <select class="tsa-input" id="tsa-tgt-diff" style="padding:5px 8px;font-size:11px;appearance:auto;width:100%;box-sizing:border-box;">
+            <option value="all" ${f.difficulty === 'all' ? 'selected' : ''}>All</option>
+            <option value="easy" ${f.difficulty === 'easy' ? 'selected' : ''}>Easy (10x+)</option>
+            <option value="safe" ${f.difficulty === 'safe' ? 'selected' : ''}>Safe (5x+)</option>
+            <option value="beatable" ${f.difficulty === 'beatable' ? 'selected' : ''}>Beatable (2x+)</option>
+            <option value="risky" ${f.difficulty === 'risky' ? 'selected' : ''}>Risky (under 2x)</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">Sort By</label>
+          <select class="tsa-input" id="tsa-tgt-sort" style="padding:5px 8px;font-size:11px;appearance:auto;width:100%;box-sizing:border-box;">
+            <option value="level-desc" ${f.sort === 'level-desc' ? 'selected' : ''}>Level (high → low)</option>
+            <option value="level-asc" ${f.sort === 'level-asc' ? 'selected' : ''}>Level (low → high)</option>
+            <option value="stats-asc" ${f.sort === 'stats-asc' ? 'selected' : ''}>Stats (low → high)</option>
+            <option value="stats-desc" ${f.sort === 'stats-desc' ? 'selected' : ''}>Stats (high → low)</option>
+            <option value="ratio-desc" ${f.sort === 'ratio-desc' ? 'selected' : ''}>Easiest first</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:8px;color:${C.text3};text-transform:uppercase;">List</label>
+          <select class="tsa-input" id="tsa-tgt-list" style="padding:5px 8px;font-size:11px;appearance:auto;width:100%;box-sizing:border-box;">
+            <option value="all" ${f.list === 'all' ? 'selected' : ''}>All Lists</option>
+            ${listNames.map(n => `<option value="${n}" ${f.list === n ? 'selected' : ''}>${n}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    </div>`;
+
+    // ── Apply Filters ──
+    let filtered = [...all];
+
+    // Name search
+    if (f.search.trim()) {
+      const q = f.search.trim().toLowerCase();
+      filtered = filtered.filter(t => t.name.toLowerCase().includes(q));
+    }
+
+    // Level range
+    filtered = filtered.filter(t => t.level >= f.minLevel && t.level <= f.maxLevel);
+
+    // Max stats
+    if (f.maxStats > 0) {
+      filtered = filtered.filter(t => t.total <= f.maxStats);
+    }
+
+    // List filter
+    if (f.list !== 'all') {
+      filtered = filtered.filter(t => t.list === f.list);
+    }
+
+    // Difficulty filter (requires myTotal)
+    if (f.difficulty !== 'all' && myTotal > 0) {
+      filtered = filtered.filter(t => {
+        const ratio = t.total > 0 ? myTotal / t.total : 999;
+        switch (f.difficulty) {
+          case 'easy':     return ratio >= 10;
+          case 'safe':     return ratio >= 5 && ratio < 10;
+          case 'beatable': return ratio >= 2 && ratio < 5;
+          case 'risky':    return ratio < 2;
+          default: return true;
+        }
+      });
+    }
+
+    // Sort
+    switch (f.sort) {
+      case 'level-desc': filtered.sort((a, b) => b.level - a.level); break;
+      case 'level-asc':  filtered.sort((a, b) => a.level - b.level); break;
+      case 'stats-asc':  filtered.sort((a, b) => a.total - b.total); break;
+      case 'stats-desc': filtered.sort((a, b) => b.total - a.total); break;
+      case 'ratio-desc':
+        if (myTotal > 0) filtered.sort((a, b) => (b.total > 0 ? myTotal / b.total : 0) - (a.total > 0 ? myTotal / a.total : 0));
+        // For easiest first, reverse — we want highest ratio (weakest targets) first
+        if (myTotal > 0) filtered.sort((a, b) => {
+          const ra = a.total > 0 ? myTotal / a.total : 999;
+          const rb = b.total > 0 ? myTotal / b.total : 999;
+          return rb - ra;
+        });
+        break;
+    }
+
+    // ── Results ──
+    html += `<div class="tsa-section">🎯 Results — ${filtered.length} target${filtered.length !== 1 ? 's' : ''}</div>`;
+
+    if (filtered.length === 0) {
+      html += `<div class="tsa-stock" style="text-align:center;padding:16px;color:${C.text3};">
+        No targets match your filters. Try widening the level range or changing difficulty.
       </div>`;
-
-      if (myTotal === 0) {
-        html += `<div class="tsa-section">🎯 All Targets (${all.length})</div>`;
-        html += `<div style="font-size:10px;color:${C.text3};margin-bottom:6px;">Showing all targets — connect your API key with Limited+ access to filter by your stats.</div>`;
-        const show = all.sort((a, b) => b.level - a.level).slice(0, 50);
-        for (const t of show) {
-          html += targetCard(t, 0);
-        }
-        if (all.length > 50) html += `<div style="font-size:10px;color:${C.text3};text-align:center;margin-top:6px;">Switch to "All Targets" tab to see all ${all.length}.</div>`;
-      } else if (beatable.length === 0) {
-        html += `<div class="tsa-empty"><div class="icon">💪</div>
-          No easy targets found for your stats yet.<br>
-          <span style="font-size:10px;color:${C.text3};">Keep training! You need ~2x a target's total stats to safely beat them.</span>
-        </div>`;
-      } else {
-        // Group by XP value (higher level = more XP)
-        const highXP = beatable.filter(t => t.level >= 25);
-        const medXP = beatable.filter(t => t.level >= 15 && t.level < 25);
-        const lowXP = beatable.filter(t => t.level < 15);
-
-        if (highXP.length > 0) {
-          html += `<div class="tsa-section">⭐ High XP (Level 25+) — ${highXP.length} targets</div>`;
-          for (const t of highXP.slice(0, 20)) html += targetCard(t, myTotal);
-          if (highXP.length > 20) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${highXP.length - 20} more</div>`;
-        }
-        if (medXP.length > 0) {
-          html += `<div class="tsa-section">🎯 Medium XP (Level 15-24) — ${medXP.length} targets</div>`;
-          for (const t of medXP.slice(0, 15)) html += targetCard(t, myTotal);
-          if (medXP.length > 15) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${medXP.length - 15} more</div>`;
-        }
-        if (lowXP.length > 0) {
-          html += `<div class="tsa-section">📋 Low XP (Under 15) — ${lowXP.length} targets</div>`;
-          for (const t of lowXP.slice(0, 10)) html += targetCard(t, myTotal);
-          if (lowXP.length > 10) html += `<div style="font-size:10px;color:${C.text3};padding:4px 12px;">+ ${lowXP.length - 10} more</div>`;
-        }
-
-        html += `<div style="font-size:11px;color:${C.text};text-align:center;margin-top:12px;font-weight:600;">${beatable.length} targets you can beat</div>`;
-      }
     } else {
-      // All targets view
-      const sorted = all.sort((a, b) => b.level - a.level);
-
-      // Group by list
-      const listNames = Object.keys(data);
-      html += `<div class="tsa-stock" style="padding:8px 12px;margin-bottom:6px;">
-        <div style="font-size:10px;color:${C.text3};line-height:1.5;">
-          <strong style="color:${C.text};">${all.length} targets</strong> across ${listNames.length} lists.
-          XP is based on target level, not their stats. Attack & leave in street for max XP.
-        </div>
-      </div>`;
-
-      for (const listName of listNames) {
-        const entries = flattenTargets({ [listName]: data[listName] });
-        entries.sort((a, b) => b.level - a.level);
-        html += `<div class="tsa-section">${listName} (${entries.length})</div>`;
-        for (const t of entries) {
-          html += targetCard(t, myTotal);
-        }
+      const maxShow = 50;
+      for (const t of filtered.slice(0, maxShow)) {
+        html += targetCard(t, myTotal);
+      }
+      if (filtered.length > maxShow) {
+        html += `<div style="font-size:10px;color:${C.text3};text-align:center;margin-top:6px;">Showing ${maxShow} of ${filtered.length}. Use filters to narrow results.</div>`;
       }
     }
 
@@ -3068,6 +3136,31 @@
     </div>`;
 
     body.innerHTML = html;
+
+    // ── Filter Events ──
+    const rebind = () => {
+      targetFilters.search = ($('#tsa-tgt-search') || {}).value || '';
+      targetFilters.minLevel = parseInt(($('#tsa-tgt-minlvl') || {}).value) || 0;
+      targetFilters.maxLevel = parseInt(($('#tsa-tgt-maxlvl') || {}).value) || 100;
+      targetFilters.maxStats = parseInt(($('#tsa-tgt-maxstats') || {}).value) || 0;
+      targetFilters.sort = ($('#tsa-tgt-sort') || {}).value || 'level-desc';
+      targetFilters.list = ($('#tsa-tgt-list') || {}).value || 'all';
+      targetFilters.difficulty = ($('#tsa-tgt-diff') || {}).value || 'all';
+      renderTargets(body);
+    };
+
+    ['tsa-tgt-sort', 'tsa-tgt-list', 'tsa-tgt-diff'].forEach(id => {
+      $(`#${id}`)?.addEventListener('change', rebind);
+    });
+    ['tsa-tgt-minlvl', 'tsa-tgt-maxlvl', 'tsa-tgt-maxstats'].forEach(id => {
+      $(`#${id}`)?.addEventListener('change', rebind);
+    });
+    // Debounce search input
+    let searchTimer = null;
+    $('#tsa-tgt-search')?.addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(rebind, 400);
+    });
   }
 
   function targetCard(t, myTotal) {
