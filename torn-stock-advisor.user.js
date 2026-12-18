@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.8.0
+// @version      2.9.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -3761,6 +3761,7 @@
     }
 
     body.innerHTML = html;
+    bindMarketCardEvents();
 
     // Events
     let timer = null;
@@ -3796,6 +3797,7 @@
           <button class="tsa-btn-ghost" id="tsa-market-back">← Back to Search</button>
         </div>`;
         body.innerHTML = catHtml;
+        bindMarketCardEvents();
 
         $('#tsa-market-back')?.addEventListener('click', () => {
           marketSearchQuery = '';
@@ -3815,6 +3817,8 @@
 
   function marketItemCard(item) {
     const mv = item.market_value || 0;
+    const buyPrice = item.buy_price || 0;
+    const sellPrice = item.sell_price || 0;
     const typeColors = {
       Flower: '#e91e63', Plushie: '#9c27b0', Drug: '#f44336', Booster: '#ff9800',
       Melee: '#607d8b', Primary: '#455a64', Secondary: '#546e7a', Temporary: '#ff5722',
@@ -3823,16 +3827,85 @@
     };
     const typeColor = typeColors[item.type] || C.text3;
 
-    return `<div class="tsa-stock" style="padding:8px 12px;">
+    return `<div class="tsa-stock tsa-market-card" data-item-id="${item.id}" style="padding:8px 12px;cursor:pointer;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <a href="https://www.torn.com/imarket.php#/p=shop&step=shop&type=&searchname=${encodeURIComponent(item.name)}" target="_blank" style="font-size:12px;font-weight:600;color:${C.link};text-decoration:none;">${item.name}</a>
+          <span style="font-size:12px;font-weight:600;color:${C.text};">${item.name}</span>
           <span style="font-size:9px;color:${typeColor};margin-left:6px;font-weight:600;">${item.type || ''}</span>
         </div>
         <span style="font-size:12px;font-weight:700;color:${C.green};">${mv > 0 ? fmt(mv) : '—'}</span>
       </div>
-      ${item.description ? `<div style="font-size:9px;color:${C.text3};margin-top:2px;line-height:1.3;max-height:28px;overflow:hidden;">${item.description}</div>` : ''}
+      <div style="display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:3px;font-size:10px;">
+        ${buyPrice > 0 ? `<span style="color:${C.text3};">🏪 Store: <strong style="color:${C.amber};">${fmt(buyPrice)}</strong></span>` : `<span style="color:${C.text3};">🏪 Not in stores</span>`}
+        ${sellPrice > 0 ? `<span style="color:${C.text3};">Sells for: ${fmt(sellPrice)}</span>` : ''}
+        ${(() => {
+          // Check if available in a travel destination
+          for (const dest of DESTINATIONS) {
+            const travelItem = dest.items.find(i => i.name.toLowerCase() === item.name.toLowerCase());
+            if (travelItem) return `<span style="color:${C.link};">✈️ ${dest.name}: <strong>${fmt(travelItem.buy)}</strong></span>`;
+          }
+          return '';
+        })()}
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
+        <span style="font-size:9px;color:${C.text3};">Tap for live market listings</span>
+        <a href="https://www.torn.com/imarket.php#/p=shop&step=shop&type=&searchname=${encodeURIComponent(item.name)}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:9px;padding:2px 8px;" onclick="event.stopPropagation();">Open Market</a>
+      </div>
+      <div class="tsa-listings-detail" id="tsa-listings-${item.id}" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid ${C.border};"></div>
     </div>`;
+  }
+
+  function bindMarketCardEvents() {
+    $$('.tsa-market-card').forEach(card => {
+      card.addEventListener('click', async (e) => {
+        if (e.target.closest('a')) return; // Don't trigger on link clicks
+        const itemId = card.dataset.itemId;
+        const detail = $(`#tsa-listings-${itemId}`);
+        if (!detail) return;
+
+        if (detail.style.display !== 'none') {
+          detail.style.display = 'none';
+          return;
+        }
+
+        detail.style.display = 'block';
+        detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">Loading listings…</div>`;
+
+        const data = await fetchMarketListings(itemId);
+        if (!data || !data.itemmarket) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No market listings found.</div>`;
+          return;
+        }
+
+        const listings = Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket);
+        if (listings.length === 0) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings currently available.</div>`;
+          return;
+        }
+
+        // Sort by price
+        listings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
+        const cheapest = listings[0].cost || 0;
+
+        let lhtml = `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
+          Item Market — ${listings.length} listing${listings.length !== 1 ? 's' : ''}
+        </div>`;
+
+        // Show cheapest 5
+        for (const l of listings.slice(0, 5)) {
+          const isCheapest = l.cost === cheapest;
+          lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? `font-weight:700;` : ''}">
+            <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
+            <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
+          </div>`;
+        }
+        if (listings.length > 5) {
+          lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${listings.length - 5} more listings</div>`;
+        }
+
+        detail.innerHTML = lhtml;
+      });
+    });
   }
 
   async function renderMarketPopular(body) {
@@ -3879,6 +3952,7 @@
     </div>`;
 
     body.innerHTML = html;
+    bindMarketCardEvents();
   }
 
   async function renderMyBazaar(body) {
