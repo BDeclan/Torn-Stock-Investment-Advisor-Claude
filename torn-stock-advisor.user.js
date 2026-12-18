@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.9.0
+// @version      2.9.1
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -3848,19 +3848,25 @@
         })()}
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
-        <span style="font-size:9px;color:${C.text3};">Tap for live market listings</span>
-        <a href="https://www.torn.com/imarket.php#/p=shop&step=shop&type=&searchname=${encodeURIComponent(item.name)}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:9px;padding:2px 8px;" onclick="event.stopPropagation();">Open Market</a>
+        <span style="font-size:9px;color:${C.text3};">▶ Tap for live market listings</span>
+        <a href="https://www.torn.com/imarket.php#/p=shop&step=shop&type=&searchname=${encodeURIComponent(item.name)}" target="_blank" class="tsa-pill tsa-market-link" style="text-decoration:none;color:${C.link};font-size:9px;padding:2px 8px;">Open Market</a>
       </div>
-      <div class="tsa-listings-detail" id="tsa-listings-${item.id}" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid ${C.border};"></div>
+      <div class="tsa-listings-detail" data-listings-for="${item.id}" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid ${C.border};"></div>
     </div>`;
   }
 
   function bindMarketCardEvents() {
+    // Stop propagation on links so card click doesn't fire
+    $$('.tsa-market-link').forEach(link => {
+      link.addEventListener('click', (e) => e.stopPropagation());
+    });
+
     $$('.tsa-market-card').forEach(card => {
       card.addEventListener('click', async (e) => {
-        if (e.target.closest('a')) return; // Don't trigger on link clicks
+        if (e.target.closest('a')) return;
         const itemId = card.dataset.itemId;
-        const detail = $(`#tsa-listings-${itemId}`);
+        // Find the detail div inside this card
+        const detail = card.querySelector('[data-listings-for="' + itemId + '"]');
         if (!detail) return;
 
         if (detail.style.display !== 'none') {
@@ -3869,41 +3875,43 @@
         }
 
         detail.style.display = 'block';
-        detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">Loading listings…</div>`;
+        detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">⏳ Fetching live listings…</div>`;
 
-        const data = await fetchMarketListings(itemId);
-        if (!data || !data.itemmarket) {
-          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No market listings found.</div>`;
-          return;
-        }
+        try {
+          const data = await fetchMarketListings(itemId);
+          if (!data || !data.itemmarket) {
+            detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No market listings found.</div>`;
+            return;
+          }
 
-        const listings = Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket);
-        if (listings.length === 0) {
-          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings currently available.</div>`;
-          return;
-        }
+          const listings = Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket);
+          if (listings.length === 0) {
+            detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings currently available.</div>`;
+            return;
+          }
 
-        // Sort by price
-        listings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
-        const cheapest = listings[0].cost || 0;
+          listings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
+          const cheapest = listings[0].cost || 0;
 
-        let lhtml = `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
-          Item Market — ${listings.length} listing${listings.length !== 1 ? 's' : ''}
-        </div>`;
-
-        // Show cheapest 5
-        for (const l of listings.slice(0, 5)) {
-          const isCheapest = l.cost === cheapest;
-          lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? `font-weight:700;` : ''}">
-            <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
-            <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
+          let lhtml = `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
+            📊 Item Market — ${listings.length} listing${listings.length !== 1 ? 's' : ''}
           </div>`;
-        }
-        if (listings.length > 5) {
-          lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${listings.length - 5} more listings</div>`;
-        }
 
-        detail.innerHTML = lhtml;
+          for (const l of listings.slice(0, 5)) {
+            const isCheapest = l.cost === cheapest;
+            lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? 'font-weight:700;' : ''}">
+              <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
+              <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
+            </div>`;
+          }
+          if (listings.length > 5) {
+            lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${listings.length - 5} more listings</div>`;
+          }
+
+          detail.innerHTML = lhtml;
+        } catch (err) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">Error loading listings.</div>`;
+        }
       });
     });
   }
