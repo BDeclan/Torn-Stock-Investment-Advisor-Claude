@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.9.3
+// @version      2.9.4
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -3665,30 +3665,25 @@
   }
 
   async function fetchMarketListings(itemId) {
+    const key = GM_getValue('tsa_apikey', '');
+    if (!key) return { _err: 'No API key set' };
+    const url = `https://api.torn.com/market/${itemId}?selections=itemmarket&key=${key}`;
     try {
-      // Uses the existing apiCall helper which handles GM_xmlhttpRequest properly
-      // market/{id}?selections=itemmarket&bazaar returns current listings from both markets
-      const key = GM_getValue('tsa_apikey', '');
-      if (!key) return null;
-      const url = `https://api.torn.com/market/${itemId}?selections=itemmarket,bazaar&key=${key}`;
       return await new Promise((resolve, reject) => {
         GM_xmlhttpRequest({
           method: 'GET',
           url,
-          headers: { 'Accept': 'application/json' },
           onload(r) {
             try {
-              const d = typeof r.response === 'object' && r.response !== null
-                ? r.response
-                : JSON.parse(r.responseText);
-              if (d.error) reject(d.error);
-              else resolve(d);
-            } catch(e) { reject(e); }
+              const d = JSON.parse(r.responseText);
+              // Return the data even if it has an error field — we'll handle it in the UI
+              resolve(d);
+            } catch(e) { resolve({ _err: 'Failed to parse response' }); }
           },
-          onerror: reject,
+          onerror(e) { resolve({ _err: 'Network error' }); },
         });
       });
-    } catch(e) { return null; }
+    } catch(e) { return { _err: String(e) }; }
   }
 
   async function fetchUserBazaar() {
@@ -3893,8 +3888,12 @@
 
       try {
         const data = await fetchMarketListings(itemId);
-        if (!data) {
-          detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">API error — check your key.</div>`;
+        if (!data || data._err) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">Error: ${data?._err || 'Unknown'}</div>`;
+          return;
+        }
+        if (data.error) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">API: ${data.error.error || JSON.stringify(data.error)}</div>`;
           return;
         }
 
