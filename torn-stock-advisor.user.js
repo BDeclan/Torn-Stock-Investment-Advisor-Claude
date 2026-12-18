@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.9.1
+// @version      2.9.2
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -3855,64 +3855,72 @@
     </div>`;
   }
 
+  // Event delegation — bind once on document, works for any cards rendered at any time
+  let marketDelegationBound = false;
   function bindMarketCardEvents() {
-    // Stop propagation on links so card click doesn't fire
-    $$('.tsa-market-link').forEach(link => {
-      link.addEventListener('click', (e) => e.stopPropagation());
-    });
+    if (marketDelegationBound) return;
+    marketDelegationBound = true;
 
-    $$('.tsa-market-card').forEach(card => {
-      card.addEventListener('click', async (e) => {
-        if (e.target.closest('a')) return;
-        const itemId = card.dataset.itemId;
-        // Find the detail div inside this card
-        const detail = card.querySelector('[data-listings-for="' + itemId + '"]');
-        if (!detail) return;
+    document.addEventListener('click', async (e) => {
+      // Ignore if clicking a link
+      if (e.target.tagName === 'A' || e.target.closest('a')) return;
 
-        if (detail.style.display !== 'none') {
-          detail.style.display = 'none';
+      const card = e.target.closest('.tsa-market-card');
+      if (!card) return;
+
+      const itemId = card.dataset.itemId;
+      if (!itemId) return;
+
+      const detail = card.querySelector('[data-listings-for="' + itemId + '"]');
+      if (!detail) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      // Toggle
+      if (detail.style.display === 'block') {
+        detail.style.display = 'none';
+        return;
+      }
+
+      detail.style.display = 'block';
+      detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">⏳ Fetching live listings…</div>`;
+
+      try {
+        const data = await fetchMarketListings(itemId);
+        if (!data || !data.itemmarket) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No market listings found.</div>`;
           return;
         }
 
-        detail.style.display = 'block';
-        detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">⏳ Fetching live listings…</div>`;
-
-        try {
-          const data = await fetchMarketListings(itemId);
-          if (!data || !data.itemmarket) {
-            detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No market listings found.</div>`;
-            return;
-          }
-
-          const listings = Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket);
-          if (listings.length === 0) {
-            detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings currently available.</div>`;
-            return;
-          }
-
-          listings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
-          const cheapest = listings[0].cost || 0;
-
-          let lhtml = `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
-            📊 Item Market — ${listings.length} listing${listings.length !== 1 ? 's' : ''}
-          </div>`;
-
-          for (const l of listings.slice(0, 5)) {
-            const isCheapest = l.cost === cheapest;
-            lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? 'font-weight:700;' : ''}">
-              <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
-              <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
-            </div>`;
-          }
-          if (listings.length > 5) {
-            lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${listings.length - 5} more listings</div>`;
-          }
-
-          detail.innerHTML = lhtml;
-        } catch (err) {
-          detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">Error loading listings.</div>`;
+        const listings = Array.isArray(data.itemmarket) ? data.itemmarket : Object.values(data.itemmarket);
+        if (listings.length === 0) {
+          detail.innerHTML = `<div style="font-size:10px;color:${C.text3};padding:4px 0;">No listings currently available.</div>`;
+          return;
         }
-      });
+
+        listings.sort((a, b) => (a.cost || 0) - (b.cost || 0));
+        const cheapest = listings[0].cost || 0;
+
+        let lhtml = `<div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">
+          📊 Item Market — ${listings.length} listing${listings.length !== 1 ? 's' : ''}
+        </div>`;
+
+        for (const l of listings.slice(0, 5)) {
+          const isCheapest = l.cost === cheapest;
+          lhtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;${isCheapest ? 'font-weight:700;' : ''}">
+            <span style="font-size:10px;color:${C.text3};">${l.quantity || 1}x</span>
+            <span style="font-size:11px;color:${isCheapest ? C.green : C.text};">${fmt(l.cost || 0)}</span>
+          </div>`;
+        }
+        if (listings.length > 5) {
+          lhtml += `<div style="font-size:9px;color:${C.text3};margin-top:2px;">+ ${listings.length - 5} more listings</div>`;
+        }
+
+        detail.innerHTML = lhtml;
+      } catch (err) {
+        detail.innerHTML = `<div style="font-size:10px;color:${C.red};padding:4px 0;">Error fetching listings.</div>`;
+      }
     });
   }
 
@@ -4206,6 +4214,7 @@
     setupXHRInterceptor(); // Must be first — intercepts all AJAX from this point
     createUI();
     createTimerBar();
+    bindMarketCardEvents(); // Event delegation — bind once, works for all future cards
     setupApplicationWatcher();
     setupJobPageScanner();
     // Try to scrape level progress after page finishes rendering
