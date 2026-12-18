@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.7.1
+// @version      2.8.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -1012,6 +1012,7 @@
         <button class="tsa-tab" data-section="jobs">Jobs</button>
         <button class="tsa-tab" data-section="travel">Travel</button>
         <button class="tsa-tab" data-section="targets">Targets</button>
+        <button class="tsa-tab" data-section="market">Market</button>
         <button class="tsa-tab" data-section="settings">Settings</button>
       </div>
       <div class="tsa-subtabs" id="tsa-sub-tabs"></div>
@@ -1221,6 +1222,11 @@
       { id: 'recommended', label: 'For You' },
       { id: 'browse',      label: 'Browse' },
     ],
+    market: [
+      { id: 'search',   label: 'Search' },
+      { id: 'popular',  label: 'Popular' },
+      { id: 'bazaar',   label: 'My Bazaar' },
+    ],
     settings: [],
   };
 
@@ -1255,6 +1261,16 @@
 
     if (currentSection === 'settings') {
       renderSettings(body);
+      return;
+    }
+
+    if (currentSection === 'market') {
+      const sub = currentSubTab.market || 'search';
+      switch (sub) {
+        case 'search':  renderMarketSearch(body); break;
+        case 'popular': renderMarketPopular(body); break;
+        case 'bazaar':  renderMyBazaar(body); break;
+      }
       return;
     }
 
@@ -3621,6 +3637,321 @@
 
     html += `<div style="font-size:10px;color:${C.text3};margin-top:10px;line-height:1.5;text-align:center;">
       Sell prices are item market averages and fluctuate daily. Travel mode: ${savedMode}.
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Market ──
+  let cachedItemCatalog = null;
+  let itemCatalogLoading = false;
+
+  async function fetchItemCatalog() {
+    if (cachedItemCatalog) return cachedItemCatalog;
+    if (itemCatalogLoading) return null;
+    itemCatalogLoading = true;
+    try {
+      // torn?selections=items returns { items: { "1": { name, type, market_value, ... } } }
+      // This is globally cached by Torn so it's light on rate limits
+      const data = await apiCall('torn', 'items');
+      if (data && data.items) {
+        cachedItemCatalog = data.items;
+        itemCatalogLoading = false;
+        return data.items;
+      }
+    } catch(e) {}
+    itemCatalogLoading = false;
+    return null;
+  }
+
+  async function fetchMarketListings(itemId) {
+    try {
+      // market/{id}?selections=itemmarket returns current listings
+      const key = GM_getValue('tsa_apikey', '');
+      if (!key) return null;
+      return await new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: `https://api.torn.com/market/${itemId}?selections=itemmarket&key=${key}`,
+          onload: r => {
+            try {
+              const d = JSON.parse(r.responseText);
+              if (d.error) reject(d.error);
+              else resolve(d);
+            } catch(e) { reject(e); }
+          },
+          onerror: reject,
+        });
+      });
+    } catch(e) { return null; }
+  }
+
+  async function fetchUserBazaar() {
+    try {
+      const data = await apiCall('user', 'bazaar');
+      return data && data.bazaar ? data.bazaar : null;
+    } catch(e) { return null; }
+  }
+
+  let marketSearchQuery = '';
+  let marketSearchResults = [];
+
+  async function renderMarketSearch(body) {
+    const items = await fetchItemCatalog();
+    if (!items) {
+      body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading item catalog…</div>`;
+      // Retry after a moment
+      setTimeout(() => renderMarketSearch(body), 2000);
+      return;
+    }
+
+    let html = '';
+
+    // Search bar
+    html += `<div class="tsa-stock" style="padding:10px 12px;">
+      <input type="text" class="tsa-input" id="tsa-market-search" placeholder="Search items by name…" value="${marketSearchQuery}" style="padding:8px 10px;font-size:12px;width:100%;box-sizing:border-box;" />
+    </div>`;
+
+    // Results
+    if (marketSearchQuery.trim().length >= 2) {
+      const q = marketSearchQuery.trim().toLowerCase();
+      const results = [];
+      for (const [id, item] of Object.entries(items)) {
+        if (item.name && item.name.toLowerCase().includes(q)) {
+          results.push({ id: parseInt(id), ...item });
+        }
+      }
+      results.sort((a, b) => (b.market_value || 0) - (a.market_value || 0));
+
+      html += `<div class="tsa-section">🔎 Results (${results.length})</div>`;
+      if (results.length === 0) {
+        html += `<div class="tsa-stock" style="text-align:center;padding:16px;color:${C.text3};">No items found.</div>`;
+      }
+      for (const item of results.slice(0, 30)) {
+        html += marketItemCard(item);
+      }
+      if (results.length > 30) {
+        html += `<div style="font-size:10px;color:${C.text3};text-align:center;margin-top:6px;">Showing 30 of ${results.length} — refine your search.</div>`;
+      }
+    } else {
+      // Quick category links
+      html += `<div class="tsa-section">📂 Quick Categories</div>`;
+      const cats = [
+        { label: 'Flowers',    icon: '🌸', types: ['Flower'] },
+        { label: 'Plushies',   icon: '🧸', types: ['Plushie'] },
+        { label: 'Drugs',      icon: '💊', types: ['Drug'] },
+        { label: 'Boosters',   icon: '⚡', types: ['Booster'] },
+        { label: 'Melee',      icon: '🗡️', types: ['Melee'] },
+        { label: 'Primary',    icon: '🔫', types: ['Primary'] },
+        { label: 'Temporary',  icon: '💣', types: ['Temporary'] },
+        { label: 'Armor',      icon: '🛡️', types: ['Armor'] },
+      ];
+      html += `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">`;
+      for (const cat of cats) {
+        html += `<button class="tsa-cat-btn" data-cat="${cat.types[0]}" style="background:${C.bg2};border:1px solid ${C.border};border-radius:6px;padding:8px 4px;text-align:center;cursor:pointer;transition:all 0.15s;">
+          <div style="font-size:14px;line-height:1;">${cat.icon}</div>
+          <div style="font-size:9px;font-weight:600;color:${C.text3};margin-top:3px;">${cat.label}</div>
+        </button>`;
+      }
+      html += `</div>`;
+
+      html += `<div style="font-size:10px;color:${C.text3};margin-top:12px;text-align:center;">
+        Type at least 2 characters to search, or tap a category.
+      </div>`;
+    }
+
+    body.innerHTML = html;
+
+    // Events
+    let timer = null;
+    $('#tsa-market-search')?.addEventListener('input', (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        marketSearchQuery = e.target.value;
+        renderMarketSearch(body);
+      }, 400);
+    });
+
+    // Category buttons
+    $$('.tsa-cat-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cat = btn.dataset.cat;
+        // Find items of this type
+        const catItems = [];
+        for (const [id, item] of Object.entries(items)) {
+          if (item.type === cat) {
+            catItems.push({ id: parseInt(id), ...item });
+          }
+        }
+        catItems.sort((a, b) => (b.market_value || 0) - (a.market_value || 0));
+
+        let catHtml = `<div class="tsa-stock" style="padding:10px 12px;">
+          <input type="text" class="tsa-input" id="tsa-market-search" placeholder="Search items by name…" value="" style="padding:8px 10px;font-size:12px;width:100%;box-sizing:border-box;" />
+        </div>`;
+        catHtml += `<div class="tsa-section">${cat} (${catItems.length})</div>`;
+        for (const item of catItems) {
+          catHtml += marketItemCard(item);
+        }
+        catHtml += `<div style="text-align:center;margin-top:8px;">
+          <button class="tsa-btn-ghost" id="tsa-market-back">← Back to Search</button>
+        </div>`;
+        body.innerHTML = catHtml;
+
+        $('#tsa-market-back')?.addEventListener('click', () => {
+          marketSearchQuery = '';
+          renderMarketSearch(body);
+        });
+        let t2 = null;
+        $('#tsa-market-search')?.addEventListener('input', (e) => {
+          clearTimeout(t2);
+          t2 = setTimeout(() => {
+            marketSearchQuery = e.target.value;
+            renderMarketSearch(body);
+          }, 400);
+        });
+      });
+    });
+  }
+
+  function marketItemCard(item) {
+    const mv = item.market_value || 0;
+    const typeColors = {
+      Flower: '#e91e63', Plushie: '#9c27b0', Drug: '#f44336', Booster: '#ff9800',
+      Melee: '#607d8b', Primary: '#455a64', Secondary: '#546e7a', Temporary: '#ff5722',
+      Armor: '#3f51b5', Medical: '#4caf50', Alcohol: '#795548', Candy: '#e91e63',
+      Supply: '#9e9e9e', Special: '#ffd700', Jewelry: '#ffc107', Virus: '#f44336',
+    };
+    const typeColor = typeColors[item.type] || C.text3;
+
+    return `<div class="tsa-stock" style="padding:8px 12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <a href="https://www.torn.com/imarket.php#/p=shop&step=shop&type=&searchname=${encodeURIComponent(item.name)}" target="_blank" style="font-size:12px;font-weight:600;color:${C.link};text-decoration:none;">${item.name}</a>
+          <span style="font-size:9px;color:${typeColor};margin-left:6px;font-weight:600;">${item.type || ''}</span>
+        </div>
+        <span style="font-size:12px;font-weight:700;color:${C.green};">${mv > 0 ? fmt(mv) : '—'}</span>
+      </div>
+      ${item.description ? `<div style="font-size:9px;color:${C.text3};margin-top:2px;line-height:1.3;max-height:28px;overflow:hidden;">${item.description}</div>` : ''}
+    </div>`;
+  }
+
+  async function renderMarketPopular(body) {
+    body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading…</div>`;
+    const items = await fetchItemCatalog();
+    if (!items) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">📦</div>Could not load item catalog.</div>`;
+      return;
+    }
+
+    // Build popular trading items list
+    const popular = {
+      'Travel Items': [],
+      'Drugs': [],
+      'Boosters': [],
+      'Medical': [],
+      'Temporary': [],
+    };
+
+    for (const [id, item] of Object.entries(items)) {
+      const mv = item.market_value || 0;
+      if (mv <= 0) continue;
+      const entry = { id: parseInt(id), ...item };
+      if (item.type === 'Drug') popular['Drugs'].push(entry);
+      else if (item.type === 'Booster') popular['Boosters'].push(entry);
+      else if (item.type === 'Medical') popular['Medical'].push(entry);
+      else if (item.type === 'Temporary') popular['Temporary'].push(entry);
+      else if (item.type === 'Flower' || item.type === 'Plushie') popular['Travel Items'].push(entry);
+    }
+
+    let html = '';
+
+    for (const [cat, catItems] of Object.entries(popular)) {
+      if (catItems.length === 0) continue;
+      catItems.sort((a, b) => (b.market_value || 0) - (a.market_value || 0));
+      html += `<div class="tsa-section">${cat} (${catItems.length})</div>`;
+      for (const item of catItems.slice(0, 10)) {
+        html += marketItemCard(item);
+      }
+    }
+
+    html += `<div style="text-align:center;margin-top:10px;">
+      <a href="https://www.torn.com/imarket.php" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Open Item Market →</a>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
+  async function renderMyBazaar(body) {
+    body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading bazaar…</div>`;
+
+    const bazaar = await fetchUserBazaar();
+    if (!bazaar || Object.keys(bazaar).length === 0) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">🏪</div>
+        No bazaar listings found.<br>
+        <span style="font-size:10px;color:${C.text3};">You may not have a bazaar, or it's empty.</span><br>
+        <a href="https://www.torn.com/bazaar.php" target="_blank" style="color:${C.link};font-size:11px;text-decoration:none;margin-top:8px;display:inline-block;">Open Bazaar →</a>
+      </div>`;
+      return;
+    }
+
+    // Also fetch item catalog for market value comparison
+    const items = await fetchItemCatalog();
+
+    // bazaar returns { "ID": { ID, UID, name, type, quantity, price, market_price } }
+    const listings = Object.values(bazaar);
+    listings.sort((a, b) => (b.price || 0) - (a.price || 0));
+
+    let totalValue = 0;
+    let totalItems = 0;
+
+    let html = '';
+
+    // Summary
+    for (const l of listings) {
+      totalValue += (l.price || 0) * (l.quantity || 1);
+      totalItems += l.quantity || 1;
+    }
+
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.amber};padding:10px 14px;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;">Bazaar Value</div>
+          <div style="font-size:18px;font-weight:700;color:${C.amber};margin-top:2px;">${fmt(totalValue)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:14px;font-weight:700;color:${C.text};">${listings.length}</div>
+          <div style="font-size:9px;color:${C.text3};">listings (${totalItems} items)</div>
+        </div>
+      </div>
+    </div>`;
+
+    // Listings
+    html += `<div class="tsa-section">🏪 Your Listings</div>`;
+    for (const l of listings) {
+      const marketVal = l.market_price || (items && items[l.ID] ? items[l.ID].market_value : 0);
+      const yourPrice = l.price || 0;
+      const priceDiff = marketVal > 0 ? yourPrice - marketVal : 0;
+      const pricePct = marketVal > 0 ? ((priceDiff / marketVal) * 100).toFixed(0) : 0;
+      const priceColor = priceDiff > 0 ? C.red : priceDiff < 0 ? C.green : C.text3;
+      const priceLabel = priceDiff > 0 ? `+${pricePct}% above` : priceDiff < 0 ? `${pricePct}% below` : 'at market';
+
+      html += `<div class="tsa-stock" style="padding:8px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span style="font-size:12px;font-weight:600;color:${C.text};">${l.name || 'Item'}</span>
+            ${l.quantity > 1 ? `<span style="font-size:10px;color:${C.text3};margin-left:4px;">x${l.quantity}</span>` : ''}
+          </div>
+          <span style="font-size:12px;font-weight:700;color:${C.amber};">${fmt(yourPrice)}</span>
+        </div>
+        ${marketVal > 0 ? `<div style="display:flex;justify-content:space-between;margin-top:3px;font-size:10px;">
+          <span style="color:${C.text3};">Market: ${fmt(marketVal)}</span>
+          <span style="color:${priceColor};font-weight:600;">${priceLabel}</span>
+        </div>` : ''}
+      </div>`;
+    }
+
+    html += `<div style="text-align:center;margin-top:10px;">
+      <a href="https://www.torn.com/bazaar.php" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Open Bazaar →</a>
     </div>`;
 
     body.innerHTML = html;
