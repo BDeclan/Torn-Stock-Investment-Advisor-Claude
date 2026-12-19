@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.6.0
+// @version      4.0.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -902,10 +902,9 @@
     ]);
 
     // Optional extras — fetch separately so a failure doesn't break everything
-    // These use 1 extra API call (still well under 100/min)
     let extraData = {};
     try {
-      extraData = await apiCall('user', 'attacks');
+      extraData = await apiCall('user', 'attacks,events,merits,honors');
     } catch(e) {}
 
     // The combined response has all fields merged into one object
@@ -923,12 +922,15 @@
       userBattleStats: userData,
       tornEducation: tornData,
       userAttacks: extraData,
+      userEvents: extraData,
+      userMerits: extraData,
+      userHonors: extraData,
     };
   }
 
   // ── Analysis ──
   function analyzeStocks(data) {
-    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation, userAttacks } = data;
+    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation, userAttacks, userEvents, userMerits, userHonors } = data;
 
     // Cache work stats for Jobs tab
     if (userWorkStats) {
@@ -948,7 +950,10 @@
     cachedProfile = userProfile;
     cachedBattleStats = userBattleStats;
     cachedAttacks = userAttacks;
-    cachedPoints = userData; // points field comes from money selection
+    cachedEvents = userAttacks;  // events come from the same extra call
+    cachedMerits = userAttacks;
+    cachedHonors = userAttacks;
+    cachedPoints = userMoney;    // points field comes from money selection
 
     // Log networth history
     if (userNetworth && userNetworth.networth) {
@@ -1135,6 +1140,7 @@
         <button class="tsa-tab" data-section="travel">Travel</button>
         <button class="tsa-tab" data-section="targets">Targets</button>
         <button class="tsa-tab" data-section="market">Market</button>
+        <button class="tsa-tab" data-section="friends">Friends</button>
         <button class="tsa-tab" data-section="settings">Settings</button>
       </div>
       <div class="tsa-subtabs" id="tsa-sub-tabs"></div>
@@ -1184,6 +1190,9 @@
   let cachedBattleStats = null;
   let cachedAttacks = null;
   let cachedPoints = null;
+  let cachedEvents = null;
+  let cachedMerits = null;
+  let cachedHonors = null;
   let cachedLevelProgress = null; // { percentage } estimated from HoF rank
   let lastUpdated = null;
   let currentSection = 'dashboard';
@@ -1322,10 +1331,14 @@
   const SUB_TABS = {
     dashboard: [
       { id: 'overview',   label: 'Overview' },
+      { id: 'checklist',  label: 'Daily' },
       { id: 'networth',   label: 'Networth' },
       { id: 'gym',        label: 'Gym' },
       { id: 'crimes',     label: 'Crimes' },
       { id: 'education',  label: 'Education' },
+      { id: 'events',     label: 'Events' },
+      { id: 'merits',     label: 'Merits' },
+      { id: 'chain',      label: 'Chain' },
     ],
     stocks: [
       { id: 'recommend', label: 'Picks' },
@@ -1345,12 +1358,15 @@
     targets: [
       { id: 'recommended', label: 'For You' },
       { id: 'browse',      label: 'Browse' },
+      { id: 'spy',         label: 'Stat Spy' },
     ],
     market: [
       { id: 'search',   label: 'Search' },
       { id: 'popular',  label: 'Popular' },
       { id: 'bazaar',   label: 'My Bazaar' },
+      { id: 'deals',    label: 'Deals' },
     ],
+    friends: [],
     settings: [],
   };
 
@@ -1394,7 +1410,13 @@
         case 'search':  renderMarketSearch(body); break;
         case 'popular': renderMarketPopular(body); break;
         case 'bazaar':  renderMyBazaar(body); break;
+        case 'deals':   renderBazaarDeals(body); break;
       }
+      return;
+    }
+
+    if (currentSection === 'friends') {
+      renderFriends(body);
       return;
     }
 
@@ -1410,6 +1432,7 @@
     if (currentSection === 'targets') {
       const sub = currentSubTab.targets || 'recommended';
       if (sub === 'recommended') renderTargetsRecommended(body);
+      else if (sub === 'spy') renderStatSpy(body);
       else renderTargets(body);
       return;
     }
@@ -1432,6 +1455,10 @@
         case 'gym':       renderGymAdvisor(body); break;
         case 'crimes':    renderCrimes(body); break;
         case 'education': renderEducation(body); break;
+        case 'checklist': renderChecklist(body); break;
+        case 'events':    renderEventLog(body); break;
+        case 'merits':    renderMerits(body); break;
+        case 'chain':     renderChainHelper(body); break;
       }
       return;
     }
@@ -3860,6 +3887,466 @@
     body.innerHTML = html;
   }
 
+  // ── Tab: Daily Checklist ──
+  function renderChecklist(body) {
+    const today = new Date().toISOString().slice(0, 10);
+    let checklist = JSON.parse(GM_getValue('tsa_checklist_data', '{}'));
+    if (checklist._date !== today) {
+      // Reset daily items, keep custom items
+      checklist = { _date: today, items: checklist.customItems || [] };
+    }
+
+    const defaultItems = [
+      { id: 'energy',   label: 'Use all Energy',         icon: '⚡' },
+      { id: 'nerve',    label: 'Use all Nerve',          icon: '🔪' },
+      { id: 'train',    label: 'Train in Gym',           icon: '🏋️' },
+      { id: 'crimes',   label: 'Do Crimes',              icon: '💰' },
+      { id: 'travel',   label: 'Travel Run',             icon: '✈️' },
+      { id: 'edu',      label: 'Check Education',        icon: '📚' },
+      { id: 'chain',    label: 'Help with Chain',        icon: '🔗' },
+      { id: 'daily',    label: 'Daily Challenge',        icon: '🎯' },
+      { id: 'casino',   label: 'Spin Casino Wheel',      icon: '🎰' },
+      { id: 'stocks',   label: 'Check Stock Prices',     icon: '📈' },
+      { id: 'bazaar',   label: 'Check Bazaar Listings',  icon: '🏪' },
+      { id: 'missions', label: 'Complete Missions',      icon: '📋' },
+    ];
+
+    const done = checklist.done || {};
+    const doneCount = Object.values(done).filter(Boolean).length;
+    const totalCount = defaultItems.length;
+
+    let html = '';
+
+    // Progress bar
+    const pct = totalCount > 0 ? (doneCount / totalCount * 100).toFixed(0) : 0;
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.green};padding:10px 14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:12px;font-weight:700;color:${C.text};">Today's Progress</span>
+        <span style="font-size:14px;font-weight:700;color:${doneCount === totalCount ? C.green : C.amber};">${doneCount}/${totalCount}</span>
+      </div>
+      <div style="height:6px;background:${C.bg};border-radius:3px;overflow:hidden;margin-top:6px;">
+        <div style="height:100%;width:${pct}%;background:${C.green};border-radius:3px;transition:width 0.3s;"></div>
+      </div>
+    </div>`;
+
+    // Checklist items
+    html += `<div class="tsa-section">📋 Daily Tasks</div>`;
+    for (const item of defaultItems) {
+      const isDone = done[item.id] || false;
+      html += `<div class="tsa-stock tsa-checklist-item" data-check-id="${item.id}" style="padding:8px 12px;cursor:pointer;${isDone ? 'opacity:0.5;' : ''}">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:16px;width:20px;text-align:center;">${isDone ? '✅' : '⬜'}</span>
+          <span style="font-size:12px;color:${isDone ? C.text3 : C.text};${isDone ? 'text-decoration:line-through;' : ''}">${item.icon} ${item.label}</span>
+        </div>
+      </div>`;
+    }
+
+    html += `<div style="font-size:9px;color:${C.text3};text-align:center;margin-top:10px;">Resets daily at midnight Torn time (UTC)</div>`;
+
+    body.innerHTML = html;
+
+    // Toggle handlers via delegation
+    body.querySelectorAll('.tsa-checklist-item').forEach(el => {
+      el.addEventListener('click', () => {
+        const id = el.dataset.checkId;
+        const cl = JSON.parse(GM_getValue('tsa_checklist_data', '{}'));
+        if (cl._date !== today) cl._date = today;
+        if (!cl.done) cl.done = {};
+        cl.done[id] = !cl.done[id];
+        GM_setValue('tsa_checklist_data', JSON.stringify(cl));
+        renderChecklist(body);
+      });
+    });
+  }
+
+  // ── Tab: Event Log ──
+  function renderEventLog(body) {
+    if (!cachedEvents || !cachedEvents.events) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">📜</div>No events data. Check your API access level.</div>`;
+      return;
+    }
+
+    const events = Object.values(cachedEvents.events)
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+      .slice(0, 50);
+
+    let html = `<div class="tsa-section">📜 Recent Events (${events.length})</div>`;
+
+    if (events.length === 0) {
+      html += `<div class="tsa-stock" style="text-align:center;padding:16px;color:${C.text3};">No events to show.</div>`;
+    }
+
+    for (const ev of events) {
+      const time = ev.timestamp ? timeAgo(ev.timestamp * 1000) : '';
+      // Strip HTML tags from event text
+      const text = (ev.event || '').replace(/<[^>]+>/g, '').trim();
+      if (!text) continue;
+
+      html += `<div class="tsa-stock" style="padding:6px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <span style="font-size:11px;color:${C.text};line-height:1.4;flex:1;">${text}</span>
+          <span style="font-size:9px;color:${C.text3};white-space:nowrap;">${time}</span>
+        </div>
+      </div>`;
+    }
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Merit/Honor Progress ──
+  function renderMerits(body) {
+    let html = '';
+
+    // Merits
+    if (cachedMerits && cachedMerits.merits) {
+      const merits = cachedMerits.merits;
+      html += `<div class="tsa-section">🏅 Merits</div>`;
+
+      const meritCategories = [
+        { key: 'AttacksMugDraw', label: 'Attacks: Mugging', maxes: [25, 100, 500, 1000, 2500, 5000, 10000] },
+        { key: 'AttacksWon',     label: 'Attacks Won',       maxes: [100, 500, 1000, 2500, 5000, 10000, 25000] },
+        { key: 'AttacksLost',    label: 'Attacks Lost',      maxes: [100, 500, 1000, 2500, 5000] },
+        { key: 'AttacksStalemate', label: 'Stalemated',     maxes: [25, 100, 500] },
+        { key: 'EnergyDrinkUsed', label: 'Energy Drinks',   maxes: [50, 250, 500, 1000, 2500] },
+        { key: 'NerveRefills',    label: 'Nerve Refills',    maxes: [50, 250, 500, 1000] },
+      ];
+
+      for (const cat of meritCategories) {
+        const val = merits[cat.key];
+        if (val === undefined) continue;
+        // Find the next milestone
+        const nextMilestone = cat.maxes.find(m => val < m) || cat.maxes[cat.maxes.length - 1];
+        const prevMilestone = cat.maxes.filter(m => val >= m);
+        const pct = nextMilestone > 0 ? Math.min(100, (val / nextMilestone * 100)).toFixed(0) : 100;
+        const completed = val >= cat.maxes[cat.maxes.length - 1];
+
+        html += `<div class="tsa-stock" style="padding:8px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11px;font-weight:600;color:${C.text};">${cat.label}</span>
+            <span style="font-size:10px;color:${completed ? C.green : C.amber};font-weight:700;">${val.toLocaleString()} / ${nextMilestone.toLocaleString()}</span>
+          </div>
+          <div style="height:4px;background:${C.bg};border-radius:2px;overflow:hidden;margin-top:4px;">
+            <div style="height:100%;width:${pct}%;background:${completed ? C.green : C.amber};border-radius:2px;"></div>
+          </div>
+          <div style="font-size:8px;color:${C.text3};margin-top:2px;">${prevMilestone.length} tier${prevMilestone.length !== 1 ? 's' : ''} completed</div>
+        </div>`;
+      }
+    } else {
+      html += `<div class="tsa-empty"><div class="icon">🏅</div>No merits data. API may need higher access.</div>`;
+    }
+
+    // Honors
+    if (cachedHonors && cachedHonors.honors_awarded) {
+      const count = cachedHonors.honors_awarded.length;
+      html += `<div class="tsa-section">🎖️ Honors Earned (${count})</div>`;
+      html += `<div class="tsa-stock" style="padding:10px 12px;text-align:center;">
+        <div style="font-size:24px;font-weight:700;color:${C.amber};">${count}</div>
+        <div style="font-size:10px;color:${C.text3};">honors unlocked</div>
+        <a href="https://www.torn.com/page.php?sid=honors" target="_blank" style="font-size:10px;color:${C.link};text-decoration:none;margin-top:4px;display:inline-block;">View All Honors →</a>
+      </div>`;
+    }
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Chain Helper ──
+  function renderChainHelper(body) {
+    const p = cachedProfile || {};
+    const faction = p.faction || {};
+
+    let html = '';
+
+    if (!faction.faction_id) {
+      html += `<div class="tsa-empty"><div class="icon">🔗</div>You're not in a faction.<br>
+        <a href="https://www.torn.com/factions.php" target="_blank" style="color:${C.link};text-decoration:none;">Find a Faction →</a>
+      </div>`;
+      body.innerHTML = html;
+      return;
+    }
+
+    html += `<div class="tsa-stock" style="border-left:3px solid ${C.link};padding:10px 14px;">
+      <div style="font-size:12px;font-weight:700;color:${C.text};">🔗 ${faction.faction_name || 'Your Faction'}</div>
+      <div style="font-size:10px;color:${C.text3};margin-top:2px;">Chain helper — use energy on targets to build chain hits</div>
+    </div>`;
+
+    // Energy check
+    const energy = cachedBars?.energy;
+    if (energy) {
+      const full = energy.current >= energy.maximum;
+      html += `<div class="tsa-stock" style="padding:8px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:11px;color:${C.text};">⚡ Energy</span>
+          <span style="font-size:12px;font-weight:700;color:${full ? C.green : C.amber};">${energy.current}/${energy.maximum}</span>
+        </div>
+        ${full ? `<div style="font-size:10px;color:${C.green};margin-top:2px;">✓ Full! Use it on chain targets.</div>` : ''}
+      </div>`;
+    }
+
+    // Quick chain targets — show beatable targets sorted by level
+    const myTotal = cachedBattleStats
+      ? (cachedBattleStats.strength || 0) + (cachedBattleStats.defense || 0) + (cachedBattleStats.speed || 0) + (cachedBattleStats.dexterity || 0)
+      : 0;
+
+    if (cachedTargets && myTotal > 0) {
+      const all = flattenTargets(cachedTargets);
+      const beatable = all.filter(t => myTotal >= t.total * 2).sort((a, b) => b.level - a.level).slice(0, 10);
+
+      html += `<div class="tsa-section">🎯 Quick Chain Targets (${beatable.length})</div>`;
+      if (beatable.length > 0) {
+        html += `<div style="font-size:9px;color:${C.text3};margin-bottom:4px;">Attack and leave — keep the chain going!</div>`;
+        for (const t of beatable) {
+          html += `<div class="tsa-stock" style="padding:6px 12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <a href="https://www.torn.com/profiles.php?XID=${t.id}" target="_blank" style="font-size:11px;font-weight:600;color:${C.link};text-decoration:none;">${t.name}</a>
+                <span style="font-size:9px;color:${C.text3};margin-left:4px;">Lv ${t.level}</span>
+              </div>
+              <a href="https://www.torn.com/loader.php?sid=attack&user2ID=${t.id}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.red};font-size:9px;padding:2px 8px;">Attack</a>
+            </div>
+          </div>`;
+        }
+      } else {
+        html += `<div class="tsa-stock" style="text-align:center;padding:12px;color:${C.text3};">Load targets in the Targets tab first.</div>`;
+      }
+    } else {
+      html += `<div class="tsa-section">🎯 Chain Targets</div>`;
+      html += `<div class="tsa-stock" style="text-align:center;padding:12px;color:${C.text3};">Open the Targets tab first to load Baldr's list, then come back here.</div>`;
+    }
+
+    html += `<div style="text-align:center;margin-top:10px;">
+      <a href="https://www.torn.com/factions.php?step=your#/tab=main" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Open Faction →</a>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Stat Spy Estimator ──
+  function renderStatSpy(body) {
+    let html = '';
+
+    html += `<div class="tsa-stock" style="padding:12px;">
+      <div style="font-size:12px;font-weight:700;color:${C.text};margin-bottom:6px;">🔍 Stat Spy Estimator</div>
+      <div style="font-size:10px;color:${C.text3};line-height:1.5;">
+        Estimate an opponent's stats from your attack results.<br>
+        Enter your stats and the attack outcome below.
+      </div>
+    </div>`;
+
+    const bs = cachedBattleStats || {};
+    const myStr = bs.strength || 0;
+    const myDef = bs.defense || 0;
+    const mySpd = bs.speed || 0;
+    const myDex = bs.dexterity || 0;
+
+    html += `<div class="tsa-stock" style="padding:12px;">
+      <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:6px;">Your Stats</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:10px;">
+        <div style="color:${C.red};">STR: <strong>${myStr.toLocaleString()}</strong></div>
+        <div style="color:${C.link};">DEF: <strong>${myDef.toLocaleString()}</strong></div>
+        <div style="color:${C.green};">SPD: <strong>${mySpd.toLocaleString()}</strong></div>
+        <div style="color:${C.amber};">DEX: <strong>${myDex.toLocaleString()}</strong></div>
+      </div>
+    </div>`;
+
+    html += `<div class="tsa-section">📊 Estimate Opponent</div>`;
+    html += `<div class="tsa-stock" style="padding:12px;">
+      <div style="display:grid;gap:6px;">
+        <div>
+          <label style="font-size:9px;color:${C.text3};text-transform:uppercase;">Attack Result</label>
+          <select class="tsa-input" id="tsa-spy-result" style="padding:6px 8px;font-size:11px;appearance:auto;">
+            <option value="">Select...</option>
+            <option value="easy_win">Easy Win (dominated)</option>
+            <option value="win">Normal Win</option>
+            <option value="close_win">Close Win (barely)</option>
+            <option value="stalemate">Stalemate</option>
+            <option value="close_loss">Close Loss</option>
+            <option value="loss">Normal Loss</option>
+            <option value="destroyed">Destroyed (crushed)</option>
+          </select>
+        </div>
+        <button class="tsa-btn" id="tsa-spy-calc">Estimate Stats</button>
+        <div id="tsa-spy-output"></div>
+      </div>
+    </div>`;
+
+    body.innerHTML = html;
+
+    $('#tsa-spy-calc')?.addEventListener('click', () => {
+      const result = ($('#tsa-spy-result') || {}).value;
+      const output = $('#tsa-spy-output');
+      if (!output || !result) return;
+
+      const myTotal = myStr + myDef + mySpd + myDex;
+      const multipliers = {
+        easy_win: { min: 0.1, max: 0.4 },
+        win: { min: 0.3, max: 0.7 },
+        close_win: { min: 0.6, max: 1.0 },
+        stalemate: { min: 0.8, max: 1.2 },
+        close_loss: { min: 1.0, max: 1.5 },
+        loss: { min: 1.3, max: 2.0 },
+        destroyed: { min: 2.0, max: 5.0 },
+      };
+      const mult = multipliers[result];
+      const estLow = Math.round(myTotal * mult.min);
+      const estHigh = Math.round(myTotal * mult.max);
+
+      output.innerHTML = `
+        <div style="margin-top:8px;padding:10px;background:${C.bg};border-radius:6px;">
+          <div style="font-size:9px;font-weight:700;color:${C.text3};text-transform:uppercase;margin-bottom:4px;">Estimated Opponent Stats</div>
+          <div style="font-size:16px;font-weight:700;color:${C.amber};">${estLow.toLocaleString()} — ${estHigh.toLocaleString()}</div>
+          <div style="font-size:9px;color:${C.text3};margin-top:4px;">
+            Based on your total (${myTotal.toLocaleString()}) × ${mult.min}–${mult.max} multiplier.<br>
+            This is a rough estimate — actual stats depend on many factors.
+          </div>
+        </div>
+      `;
+    });
+  }
+
+  // ── Tab: Friends List ──
+  async function renderFriends(body) {
+    body.innerHTML = `<div class="tsa-loading"><div class="tsa-spinner"></div>Loading friends…</div>`;
+
+    let friendsData = null;
+    try {
+      friendsData = await apiCall('user', 'profile');
+    } catch(e) {}
+
+    if (!friendsData || !friendsData.friends) {
+      body.innerHTML = `<div class="tsa-empty"><div class="icon">👥</div>Could not load friends list.</div>`;
+      return;
+    }
+
+    const friendIds = Object.keys(friendsData.friends || {});
+
+    let html = `<div class="tsa-section">👥 Friends (${friendIds.length})</div>`;
+
+    if (friendIds.length === 0) {
+      html += `<div class="tsa-stock" style="text-align:center;padding:16px;color:${C.text3};">No friends yet.</div>`;
+    } else {
+      // Show friend IDs with links — checking online status requires individual API calls
+      html += `<div style="font-size:9px;color:${C.text3};margin-bottom:6px;">Tap a friend to view their profile.</div>`;
+      for (const id of friendIds.slice(0, 50)) {
+        const name = friendsData.friends[id] || `Player #${id}`;
+        html += `<div class="tsa-stock" style="padding:6px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <a href="https://www.torn.com/profiles.php?XID=${id}" target="_blank" style="font-size:11px;font-weight:600;color:${C.link};text-decoration:none;">${name}</a>
+            <div style="display:flex;gap:4px;">
+              <a href="https://www.torn.com/messages.php#/p=compose&XID=${id}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.amber};font-size:9px;padding:2px 6px;">✉️</a>
+              <a href="https://www.torn.com/loader.php?sid=attack&user2ID=${id}" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.red};font-size:9px;padding:2px 6px;">⚔️</a>
+            </div>
+          </div>
+        </div>`;
+      }
+      if (friendIds.length > 50) {
+        html += `<div style="font-size:10px;color:${C.text3};text-align:center;margin-top:6px;">Showing 50 of ${friendIds.length}</div>`;
+      }
+    }
+
+    html += `<div style="text-align:center;margin-top:10px;">
+      <a href="https://www.torn.com/friendlist.php" target="_blank" class="tsa-pill" style="text-decoration:none;color:${C.link};font-size:10px;padding:4px 10px;">Open Friend List →</a>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
+  // ── Tab: Bazaar Deals Scanner ──
+  async function renderBazaarDeals(body) {
+    body.innerHTML = `<div class="tsa-stock" style="padding:12px;">
+      <div style="font-size:12px;font-weight:700;color:${C.text};margin-bottom:6px;">🔍 Bazaar Deal Finder</div>
+      <div style="font-size:10px;color:${C.text3};line-height:1.5;margin-bottom:8px;">
+        Enter a player ID to scan their bazaar for items listed below market value.
+      </div>
+      <div style="display:flex;gap:6px;">
+        <input type="text" class="tsa-input" id="tsa-deal-pid" placeholder="Player ID" style="padding:6px 8px;font-size:11px;flex:1;" />
+        <button class="tsa-btn" id="tsa-deal-scan">Scan</button>
+      </div>
+      <div id="tsa-deal-results" style="margin-top:8px;"></div>
+    </div>
+    <div class="tsa-section">💡 Tips</div>
+    <div class="tsa-stock" style="padding:10px 12px;font-size:10px;color:${C.text3};line-height:1.5;">
+      • Visit bazaars from the <a href="https://www.torn.com/page.php?sid=ItemMarket#/market/view=bazaar" target="_blank" style="color:${C.link};">Bazaar Directory</a><br>
+      • Look for items priced below their market value<br>
+      • Common deals: travel items, drugs, temporary items<br>
+      • Player IDs are in their profile URL
+    </div>`;
+
+    const catalog = await getShopItemCatalog();
+
+    $('#tsa-deal-scan')?.addEventListener('click', async () => {
+      const pid = ($('#tsa-deal-pid') || {}).value.trim();
+      const results = $('#tsa-deal-results');
+      if (!pid || !results) return;
+
+      results.innerHTML = `<div style="font-size:10px;color:${C.text3};">⏳ Scanning bazaar...</div>`;
+
+      try {
+        const key = GM_getValue('tsa_apikey', '');
+        const data = await new Promise((resolve, reject) => {
+          GM_xmlhttpRequest({
+            method: 'GET',
+            url: `https://api.torn.com/user/${pid}?selections=bazaar&key=${key}`,
+            onload(r) {
+              try { resolve(JSON.parse(r.responseText)); } catch(e) { reject(e); }
+            },
+            onerror: reject,
+          });
+        });
+
+        if (data.error) {
+          results.innerHTML = `<div style="color:${C.red};font-size:10px;">API Error: ${data.error.error || JSON.stringify(data.error)}</div>`;
+          return;
+        }
+
+        const bazaar = data.bazaar ? Object.values(data.bazaar) : [];
+        if (bazaar.length === 0) {
+          results.innerHTML = `<div style="font-size:10px;color:${C.text3};">No bazaar listings found for this player.</div>`;
+          return;
+        }
+
+        // Find deals — items priced below market value
+        const deals = [];
+        for (const item of bazaar) {
+          const catalogItem = catalog ? findItemByName(catalog, item.name) : null;
+          const mv = catalogItem ? catalogItem.market_value : (item.market_price || 0);
+          if (mv > 0 && item.price < mv) {
+            const saving = mv - item.price;
+            const savingPct = ((saving / mv) * 100).toFixed(0);
+            deals.push({ ...item, mv, saving, savingPct });
+          }
+        }
+        deals.sort((a, b) => b.saving - a.saving);
+
+        let rhtml = `<div style="font-size:10px;font-weight:700;color:${C.text};margin-bottom:4px;">${bazaar.length} listings · ${deals.length} deals found</div>`;
+
+        if (deals.length === 0) {
+          rhtml += `<div style="font-size:10px;color:${C.text3};">No items below market value.</div>`;
+        }
+
+        for (const d of deals.slice(0, 20)) {
+          rhtml += `<div class="tsa-stock" style="padding:6px 10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <span style="font-size:11px;font-weight:600;color:${C.text};">${d.name}</span>
+                ${d.quantity > 1 ? `<span style="font-size:9px;color:${C.text3};"> x${d.quantity}</span>` : ''}
+              </div>
+              <span style="font-size:10px;font-weight:700;color:${C.green};">-${d.savingPct}%</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:10px;margin-top:2px;">
+              <span style="color:${C.amber};">Listed: ${fmt(d.price)}</span>
+              <span style="color:${C.text3};">Market: ${fmt(d.mv)}</span>
+              <span style="color:${C.green};">Save: ${fmt(d.saving)}</span>
+            </div>
+          </div>`;
+        }
+
+        results.innerHTML = rhtml;
+      } catch(e) {
+        results.innerHTML = `<div style="color:${C.red};font-size:10px;">Error scanning bazaar.</div>`;
+      }
+    });
+  }
+
   // ── Tab: Market ──
   let cachedItemCatalog = null;
   let itemCatalogLoading = false;
@@ -4906,7 +5393,7 @@
 
   // ── Layout Customization ──
   const DEFAULT_LAYOUT = {
-    tabs: ['dashboard', 'stocks', 'jobs', 'travel', 'targets', 'market', 'settings'],
+    tabs: ['dashboard', 'stocks', 'jobs', 'travel', 'targets', 'market', 'friends', 'settings'],
     compact: false,
   };
 
