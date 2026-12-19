@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.0.0
+// @version      3.1.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4252,6 +4252,166 @@
     }).join('');
   }
 
+  // ── Shop Page Market Value Overlay ──
+  // Injects market values on Torn's shop pages, item pages, and inventory
+  let shopOverlayApplied = false;
+  let shopItemCatalog = null;
+
+  async function getShopItemCatalog() {
+    if (shopItemCatalog) return shopItemCatalog;
+    // Try the main cached catalog first
+    if (cachedItemCatalog) { shopItemCatalog = cachedItemCatalog; return shopItemCatalog; }
+    // Fetch it
+    const key = GM_getValue('tsa_apikey', '');
+    if (!key) return null;
+    try {
+      const data = await new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: `https://api.torn.com/torn/?selections=items&key=${key}`,
+          onload(r) {
+            try { resolve(JSON.parse(r.responseText)); } catch(e) { reject(e); }
+          },
+          onerror: reject,
+        });
+      });
+      if (data && data.items) {
+        shopItemCatalog = data.items;
+        cachedItemCatalog = data.items;
+        return shopItemCatalog;
+      }
+    } catch(e) {}
+    return null;
+  }
+
+  function findItemByName(catalog, name) {
+    if (!catalog || !name) return null;
+    const clean = name.trim().toLowerCase();
+    for (const [id, item] of Object.entries(catalog)) {
+      if (item.name && item.name.toLowerCase() === clean) {
+        return { id, ...item };
+      }
+    }
+    return null;
+  }
+
+  async function applyShopOverlay() {
+    if (shopOverlayApplied) return;
+    const catalog = await getShopItemCatalog();
+    if (!catalog) return;
+
+    // Find all item containers on the page
+    // Torn shops use various structures — try multiple selectors
+    const processElements = () => {
+      let found = 0;
+
+      // Shop items (NPC shops like Bits 'n' Bobs, Big Al's, etc.)
+      // These typically have item name and price in various elements
+      document.querySelectorAll('.item-desc, .shop-item, [class*="itemName"], [class*="item-info"], .buy-items-wrap li, .buy-items li').forEach(el => {
+        if (el.dataset.tsaOverlay) return;
+
+        // Try to find item name and price within the element or its parent
+        const nameEl = el.querySelector('[class*="name"], .t-overflow, .bold, b, strong') || el;
+        const name = nameEl?.textContent?.trim();
+        if (!name || name.length < 2 || name.length > 60) return;
+
+        const item = findItemByName(catalog, name);
+        if (!item || !item.market_value || item.market_value <= 0) return;
+
+        // Check if we already added the overlay
+        el.dataset.tsaOverlay = '1';
+
+        // Find or extract the buy price from the element
+        const priceMatch = el.textContent.match(/\$[\d,]+/);
+        const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
+        const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
+
+        // Create the market value badge
+        const badge = document.createElement('span');
+        badge.className = 'tsa-market-badge';
+        const isProfit = profit > 0;
+        badge.style.cssText = `
+          display:inline-block;margin-left:6px;font-size:11px;font-weight:700;
+          color:${isProfit ? '#7cc833' : '#d43333'};white-space:nowrap;
+        `;
+        badge.textContent = `${isProfit ? '▲' : '▼'} $${Math.abs(profit).toLocaleString()}`;
+        badge.title = `Market value: $${item.market_value.toLocaleString()}`;
+
+        // Insert after the price or at the end
+        const priceEl = el.querySelector('[class*="price"], .price');
+        if (priceEl) {
+          priceEl.appendChild(badge);
+        } else {
+          nameEl.appendChild(badge);
+        }
+        found++;
+      });
+
+      // Also try the grid-style shop items (like in the screenshot)
+      document.querySelectorAll('.shop-wrap .item-wrap, .buy-items-wrap .item, [class*="shopItem"]').forEach(el => {
+        if (el.dataset.tsaOverlay) return;
+
+        const textContent = el.textContent || '';
+        // Extract item name — usually the first bold/strong text or link
+        const nameEl = el.querySelector('.bold, b, strong, [class*="name"], a');
+        if (!nameEl) return;
+        const name = nameEl.textContent.trim();
+        if (!name || name.length < 2) return;
+
+        const item = findItemByName(catalog, name);
+        if (!item || !item.market_value || item.market_value <= 0) return;
+        if (el.dataset.tsaOverlay) return;
+        el.dataset.tsaOverlay = '1';
+
+        const priceMatch = textContent.match(/\$[\d,]+/);
+        const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
+        const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
+
+        const badge = document.createElement('div');
+        badge.style.cssText = `
+          font-size:12px;font-weight:700;margin-top:2px;
+          color:${profit > 0 ? '#7cc833' : '#d43333'};
+        `;
+        badge.textContent = `${profit > 0 ? '▲' : '▼'} $${Math.abs(profit).toLocaleString()}`;
+        badge.title = `Market: $${item.market_value.toLocaleString()}`;
+        nameEl.parentElement.appendChild(badge);
+        found++;
+      });
+
+      // Inventory items — show market value next to items you own
+      document.querySelectorAll('.items-cont li .title-wrap, [class*="itemsList"] [class*="title"]').forEach(el => {
+        if (el.dataset.tsaOverlay) return;
+
+        const name = el.textContent.trim().replace(/\s*x\d+$/, ''); // Remove "x5" quantity suffix
+        if (!name || name.length < 2) return;
+
+        const item = findItemByName(catalog, name);
+        if (!item || !item.market_value || item.market_value <= 0) return;
+        el.dataset.tsaOverlay = '1';
+
+        const badge = document.createElement('span');
+        badge.style.cssText = `
+          margin-left:6px;font-size:10px;font-weight:600;color:#7cc833;
+        `;
+        badge.textContent = `($${item.market_value.toLocaleString()})`;
+        el.appendChild(badge);
+        found++;
+      });
+
+      return found;
+    };
+
+    // Apply immediately and also watch for DOM changes (Torn loads content dynamically)
+    processElements();
+    shopOverlayApplied = true;
+
+    // MutationObserver to catch dynamically loaded content
+    const observer = new MutationObserver(() => {
+      processElements();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
   function init() {
     if (document.getElementById('tsa-fab')) return;
     setupXHRInterceptor(); // Must be first — intercepts all AJAX from this point
@@ -4262,6 +4422,8 @@
     setupJobPageScanner();
     // Estimate level progress from HoF (after data loads)
     setTimeout(estimateLevelProgress, 5000);
+    // Apply shop market value overlay after a short delay
+    setTimeout(applyShopOverlay, 3000);
   }
 
   if (document.readyState === 'loading') {
