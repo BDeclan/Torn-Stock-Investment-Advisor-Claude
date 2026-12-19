@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.4.2
+// @version      3.5.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4660,56 +4660,66 @@
     const processListings = () => {
       // Strategy: find every input on the page that could be a price field,
       // then walk up the DOM to find the item's row and name.
-      // This is more robust than guessing Torn's CSS class names.
-      document.querySelectorAll('input').forEach(input => {
-        // Skip inputs that aren't price fields (look for ones near Qty fields or with placeholder "Price")
-        const row = input.closest('li, tr, div[class*="row"], [class*="item"]');
-        if (!row || row.dataset.tsaListing) return;
+      // Strategy: scan the entire page for item rows on the Add Listing page.
+      // Walk ALL elements looking for rows that have both a name and input fields.
 
-        // Check if this row has a Qty input too — that confirms it's a listing row
-        const allInputs = row.querySelectorAll('input');
-        if (allInputs.length < 2) return; // Need at least Qty + Price
+      // First, build a map of all item names visible on the page and their rows
+      const allRows = document.querySelectorAll('li, [class*="row"], [class*="item-wrap"]');
 
-        // The Price input is usually the last input in the row
-        const priceInput = allInputs[allInputs.length - 1];
-        if (priceInput.dataset.tsaPriceInput) return;
+      allRows.forEach(row => {
+        if (row.dataset.tsaListing) return;
+        if (row.closest('#tsa-panel')) return; // Skip our own panel
 
-        // Find item name — look for bold text or the first significant text node
-        const nameEl = row.querySelector('b, strong, [class*="name"], [class*="title"]');
-        if (!nameEl) return;
+        // Must contain at least one input
+        const inputs = row.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"])');
+        if (inputs.length === 0) return;
 
-        let name = nameEl.textContent.trim()
-          .replace(/\s*x\d+$/i, '')     // Remove "x4" quantity
-          .replace(/\$[\d,]+/g, '')      // Remove price text
-          .replace(/\(\$[\d,]+\)/g, '')  // Remove ($442)
-          .replace(/\(.*?\)/g, '')       // Remove any parenthesized text we added
-          .replace(/RRP/g, '')
+        // Find item name — Torn uses bold for item names
+        const bold = row.querySelector('b');
+        if (!bold) return;
+
+        let name = bold.textContent.trim()
+          .replace(/\s*x\s*\d+$/i, '')  // Remove "x4"
+          .replace(/\(\$[\d,]+\)/g, '') // Remove any ($xxx) we added before
           .trim();
         if (!name || name.length < 2 || name.length > 60) return;
 
         const item = findItemByName(catalog, name);
         if (!item || !item.market_value || item.market_value <= 0) return;
 
+        // Find the price input — it's the widest/last text input
+        let priceInput = null;
+        for (let i = inputs.length - 1; i >= 0; i--) {
+          const inp = inputs[i];
+          // The Price input is wider than Qty — or just take the last one
+          if (!priceInput) priceInput = inp;
+          if (inp.offsetWidth > 80) { priceInput = inp; break; }
+          if (inp.placeholder && inp.placeholder.toLowerCase().includes('price')) { priceInput = inp; break; }
+        }
+        if (!priceInput) return;
+
         row.dataset.tsaListing = '1';
-        row.dataset.tsaItemId = item.id || '';
-        row.dataset.tsaMv = item.market_value;
-        priceInput.dataset.tsaPriceInput = '1';
+        row.dataset.tsaMv = String(item.market_value);
 
         const mv = item.market_value;
         const afterTax = Math.floor(mv * 0.95);
 
-        // Add MV badge after the item name
-        if (!nameEl.querySelector('.tsa-listing-guide')) {
+        // Add clickable MV badge after item name
+        if (!bold.querySelector('.tsa-listing-guide')) {
           const badge = document.createElement('span');
           badge.className = 'tsa-listing-guide';
-          badge.style.cssText = `font-size:9px;color:#7cc833;font-weight:700;font-family:Arial,sans-serif;cursor:pointer;`;
+          badge.style.cssText = 'font-size:10px;color:#7cc833;font-weight:700;cursor:pointer;font-family:Arial,sans-serif;';
           badge.textContent = ` ($${mv.toLocaleString()})`;
-          badge.title = `Market: $${mv.toLocaleString()} · After 5% tax: $${afterTax.toLocaleString()}\nClick to set price`;
-          badge.addEventListener('click', (e) => {
+          badge.title = `Market: $${mv.toLocaleString()} · Net after 5% tax: $${afterTax.toLocaleString()}\nClick to fill price`;
+
+          // Store reference to price input on the badge
+          badge.addEventListener('click', ((pi, v) => (e) => {
+            e.preventDefault();
             e.stopPropagation();
-            setInputValue(priceInput, mv);
-          });
-          nameEl.appendChild(badge);
+            setInputValue(pi, v);
+          })(priceInput, mv));
+
+          bold.appendChild(badge);
         }
       });
     };
@@ -4817,17 +4827,25 @@
       let priced = 0;
       let skipped = 0;
 
+      // First make sure processListings has run
+      processListings();
+
       // Find all rows we've tagged with market data
       document.querySelectorAll('[data-tsa-listing]').forEach(row => {
         const mv = parseInt(row.dataset.tsaMv);
         if (!mv || mv <= 0) { skipped++; return; }
 
-        // Find the price input in this row
-        const inputs = row.querySelectorAll('input');
-        const priceInput = inputs.length > 0 ? inputs[inputs.length - 1] : null;
+        // Find the price input in this row (widest or last text input)
+        const inputs = row.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"])');
+        let priceInput = null;
+        for (let i = inputs.length - 1; i >= 0; i--) {
+          if (!priceInput) priceInput = inputs[i];
+          if (inputs[i].offsetWidth > 80) { priceInput = inputs[i]; break; }
+          if (inputs[i].placeholder && inputs[i].placeholder.toLowerCase().includes('price')) { priceInput = inputs[i]; break; }
+        }
         if (!priceInput) { skipped++; return; }
 
-        // Skip equipped items (no price input visible)
+        // Skip equipped items
         if (row.textContent.includes('Equipped')) { skipped++; return; }
 
         const buyPrice = 0; // NPC buy price not easily available per-row
