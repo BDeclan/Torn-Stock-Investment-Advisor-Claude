@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.2.0
+// @version      3.2.1
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4558,117 +4558,86 @@
 
     // Find all item containers on the page
     // Torn shops use various structures — try multiple selectors
-    const processElements = () => {
-      let found = 0;
+    function hasBadge(el) {
+      // Check if this element or any ancestor/descendant already has a badge
+      if (el.querySelector('.tsa-market-badge')) return true;
+      let parent = el.parentElement;
+      while (parent && parent !== document.body) {
+        if (parent.querySelector('.tsa-market-badge')) return true;
+        if (parent.dataset.tsaOverlay) return true;
+        parent = parent.parentElement;
+      }
+      return false;
+    }
 
-      // Shop items (NPC shops like Bits 'n' Bobs, Big Al's, etc.)
-      // These typically have item name and price in various elements
-      document.querySelectorAll('.item-desc, .shop-item, [class*="itemName"], [class*="item-info"], .buy-items-wrap li, .buy-items li').forEach(el => {
-        if (el.dataset.tsaOverlay) return;
+    function addBadge(el, item, nameEl) {
+      if (hasBadge(el)) return;
+      el.dataset.tsaOverlay = '1';
 
-        // Try to find item name and price within the element or its parent
-        const nameEl = el.querySelector('[class*="name"], .t-overflow, .bold, b, strong') || el;
-        const name = nameEl?.textContent?.trim();
-        if (!name || name.length < 2 || name.length > 60) return;
+      const priceMatch = el.textContent.match(/\$[\d,]+/);
+      const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
+      const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
+      const isProfit = profit > 0;
 
-        const item = findItemByName(catalog, name);
-        if (!item || !item.market_value || item.market_value <= 0) return;
-
-        // Check if we already added the overlay
-        el.dataset.tsaOverlay = '1';
-
-        // Find or extract the buy price from the element
-        const priceMatch = el.textContent.match(/\$[\d,]+/);
-        const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
-        const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
-
-        // Create the market value badge
-        const badge = document.createElement('span');
-        badge.className = 'tsa-market-badge';
-        const isProfit = profit > 0;
-        badge.style.cssText = `
-          display:inline-block;margin-left:6px;font-size:11px;font-weight:700;
-          color:${isProfit ? '#7cc833' : '#d43333'};white-space:nowrap;
-        `;
-        // Check if this is a travel item and add profit/hour
-        let profitHourStr = '';
-        for (const dest of DESTINATIONS) {
-          const tItem = dest.items.find(i => i.name.toLowerCase() === (item.name || '').toLowerCase());
-          if (tItem) {
-            const travelMins = dest.air; // Assume airstrip
-            const roundTrip = travelMins * 2;
-            if (roundTrip > 0 && profit > 0) {
-              const perHour = Math.round((profit * 5) / roundTrip * 60); // 5 slots minimum
-              profitHourStr = ` · ~${fmt(perHour)}/hr`;
-            }
-            break;
+      // Check if this is a travel item and add profit/hour
+      let profitHourStr = '';
+      for (const dest of DESTINATIONS) {
+        const tItem = dest.items.find(i => i.name.toLowerCase() === (item.name || '').toLowerCase());
+        if (tItem) {
+          const roundTrip = dest.air * 2;
+          if (roundTrip > 0 && profit > 0) {
+            const perHour = Math.round((profit * 5) / roundTrip * 60);
+            profitHourStr = ` · ~${fmt(perHour)}/hr`;
           }
+          break;
         }
-        badge.textContent = `${isProfit ? '▲' : '▼'} $${Math.abs(profit).toLocaleString()}${profitHourStr}`;
-        badge.title = `Market: $${item.market_value.toLocaleString()}${profitHourStr ? '\nProfit/hr based on 5 slots + airstrip' : ''}`;
+      }
 
-        // Insert after the price or at the end
-        const priceEl = el.querySelector('[class*="price"], .price');
-        if (priceEl) {
-          priceEl.appendChild(badge);
-        } else {
-          nameEl.appendChild(badge);
-        }
-        found++;
-      });
+      const badge = document.createElement('span');
+      badge.className = 'tsa-market-badge';
+      badge.style.cssText = `display:inline-block;margin-left:6px;font-size:11px;font-weight:700;color:${isProfit ? '#7cc833' : '#d43333'};white-space:nowrap;`;
+      badge.textContent = `(${fmt(item.market_value)})`;
+      badge.title = `Market: ${fmt(item.market_value)} · Profit: ${isProfit ? '+' : ''}${fmt(profit)}${profitHourStr}`;
 
-      // Also try the grid-style shop items (like in the screenshot)
-      document.querySelectorAll('.shop-wrap .item-wrap, .buy-items-wrap .item, [class*="shopItem"]').forEach(el => {
-        if (el.dataset.tsaOverlay) return;
+      const target = nameEl || el;
+      target.appendChild(badge);
+    }
 
-        const textContent = el.textContent || '';
-        // Extract item name — usually the first bold/strong text or link
-        const nameEl = el.querySelector('.bold, b, strong, [class*="name"], a');
-        if (!nameEl) return;
-        const name = nameEl.textContent.trim();
-        if (!name || name.length < 2) return;
+    const processElements = () => {
+      // Broad selector — catch items across shops, inventory, item pages
+      // Use a single pass to avoid duplicates
+      const selectors = [
+        '.items-cont li',
+        '[class*="itemsList"] li',
+        '.buy-items-wrap li',
+        '.buy-items li',
+        '.shop-item',
+        '[class*="shopItem"]',
+      ];
 
-        const item = findItemByName(catalog, name);
-        if (!item || !item.market_value || item.market_value <= 0) return;
-        if (el.dataset.tsaOverlay) return;
-        el.dataset.tsaOverlay = '1';
+      for (const sel of selectors) {
+        document.querySelectorAll(sel).forEach(el => {
+          if (el.dataset.tsaOverlay) return;
+          if (hasBadge(el)) { el.dataset.tsaOverlay = '1'; return; }
 
-        const priceMatch = textContent.match(/\$[\d,]+/);
-        const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
-        const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
+          // Find the item name — try common Torn element patterns
+          const nameEl = el.querySelector('[class*="name"]:not([class*="user"]), .t-overflow, .bold, b, strong, .title-wrap span:first-child');
+          if (!nameEl) return;
 
-        const badge = document.createElement('div');
-        badge.style.cssText = `
-          font-size:12px;font-weight:700;margin-top:2px;
-          color:${profit > 0 ? '#7cc833' : '#d43333'};
-        `;
-        badge.textContent = `${profit > 0 ? '▲' : '▼'} $${Math.abs(profit).toLocaleString()}`;
-        badge.title = `Market: $${item.market_value.toLocaleString()}`;
-        nameEl.parentElement.appendChild(badge);
-        found++;
-      });
+          // Clean the name — remove quantity suffixes, prices, extra whitespace
+          let name = nameEl.textContent.trim()
+            .replace(/\s*x\d+$/i, '')     // "Bond Paper x3" → "Bond Paper"
+            .replace(/\$[\d,]+/g, '')      // Remove prices
+            .replace(/\(\$[\d,]+\)/g, '')  // Remove ($854)
+            .trim();
+          if (!name || name.length < 2 || name.length > 60) return;
 
-      // Inventory items — show market value next to items you own
-      document.querySelectorAll('.items-cont li .title-wrap, [class*="itemsList"] [class*="title"]').forEach(el => {
-        if (el.dataset.tsaOverlay) return;
+          const item = findItemByName(catalog, name);
+          if (!item || !item.market_value || item.market_value <= 0) return;
 
-        const name = el.textContent.trim().replace(/\s*x\d+$/, ''); // Remove "x5" quantity suffix
-        if (!name || name.length < 2) return;
-
-        const item = findItemByName(catalog, name);
-        if (!item || !item.market_value || item.market_value <= 0) return;
-        el.dataset.tsaOverlay = '1';
-
-        const badge = document.createElement('span');
-        badge.style.cssText = `
-          margin-left:6px;font-size:10px;font-weight:600;color:#7cc833;
-        `;
-        badge.textContent = `($${item.market_value.toLocaleString()})`;
-        el.appendChild(badge);
-        found++;
-      });
-
-      return found;
+          addBadge(el, item, nameEl);
+        });
+      }
     };
 
     // Apply immediately and also watch for DOM changes (Torn loads content dynamically)
