@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.3.3
+// @version      3.4.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4658,50 +4658,72 @@
     if (!catalog) return;
 
     const processListings = () => {
-      // Torn's Add Listing page shows items with price input fields
-      // Look for listing rows that have item names and price inputs
-      const rows = document.querySelectorAll(
-        '[class*="listing"] [class*="item"], ' +
-        '[class*="addListing"] li, ' +
-        '[class*="item-market"] [class*="row"], ' +
-        '.market-list li, ' +
-        '[class*="itemList"] li, ' +
-        'ul[class*="list"] li[class*="item"]'
-      );
+      // Strategy: find every input on the page that could be a price field,
+      // then walk up the DOM to find the item's row and name.
+      // This is more robust than guessing Torn's CSS class names.
+      document.querySelectorAll('input').forEach(input => {
+        // Skip inputs that aren't price fields (look for ones near Qty fields or with placeholder "Price")
+        const row = input.closest('li, tr, div[class*="row"], [class*="item"]');
+        if (!row || row.dataset.tsaListing) return;
 
-      rows.forEach(row => {
-        if (row.dataset.tsaListing) return;
+        // Check if this row has a Qty input too — that confirms it's a listing row
+        const allInputs = row.querySelectorAll('input');
+        if (allInputs.length < 2) return; // Need at least Qty + Price
 
-        // Find the item name
-        const nameEl = row.querySelector('[class*="name"], .t-overflow, .bold, b, strong, span:first-child');
+        // The Price input is usually the last input in the row
+        const priceInput = allInputs[allInputs.length - 1];
+        if (priceInput.dataset.tsaPriceInput) return;
+
+        // Find item name — look for bold text or the first significant text node
+        const nameEl = row.querySelector('b, strong, [class*="name"], [class*="title"]');
         if (!nameEl) return;
 
         let name = nameEl.textContent.trim()
-          .replace(/\s*x\d+$/i, '')
-          .replace(/\$[\d,]+/g, '')
-          .replace(/\(\$[\d,]+\)/g, '')
+          .replace(/\s*x\d+$/i, '')     // Remove "x4" quantity
+          .replace(/\$[\d,]+/g, '')      // Remove price text
+          .replace(/\(\$[\d,]+\)/g, '')  // Remove ($442)
+          .replace(/\(.*?\)/g, '')       // Remove any parenthesized text we added
+          .replace(/RRP/g, '')
           .trim();
         if (!name || name.length < 2 || name.length > 60) return;
 
         const item = findItemByName(catalog, name);
         if (!item || !item.market_value || item.market_value <= 0) return;
 
-        // Check if already processed
-        if (row.dataset.tsaListing) return;
         row.dataset.tsaListing = '1';
+        row.dataset.tsaItemId = item.id || '';
+        row.dataset.tsaMv = item.market_value;
+        priceInput.dataset.tsaPriceInput = '1';
 
         const mv = item.market_value;
         const afterTax = Math.floor(mv * 0.95);
 
-        // Insert market value right after the item name — compact, won't overflow
-        const badge = document.createElement('span');
-        badge.className = 'tsa-listing-guide';
-        badge.style.cssText = `font-size:9px;color:#7cc833;font-weight:700;font-family:Arial,sans-serif;`;
-        badge.textContent = ` ($${mv.toLocaleString()})`;
-        badge.title = `Market: $${mv.toLocaleString()} · After 5% tax: $${afterTax.toLocaleString()}`;
-        nameEl.appendChild(badge);
+        // Add MV badge after the item name
+        if (!nameEl.querySelector('.tsa-listing-guide')) {
+          const badge = document.createElement('span');
+          badge.className = 'tsa-listing-guide';
+          badge.style.cssText = `font-size:9px;color:#7cc833;font-weight:700;font-family:Arial,sans-serif;cursor:pointer;`;
+          badge.textContent = ` ($${mv.toLocaleString()})`;
+          badge.title = `Market: $${mv.toLocaleString()} · After 5% tax: $${afterTax.toLocaleString()}\nClick to set price`;
+          badge.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setInputValue(priceInput, mv);
+          });
+          nameEl.appendChild(badge);
+        }
       });
     };
+
+    function setInputValue(input, value) {
+      // Use native setter to trigger React/framework change detection
+      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      nativeSetter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      // Also try focus/blur to trigger validation
+      input.dispatchEvent(new Event('focus', { bubbles: true }));
+      input.dispatchEvent(new Event('blur', { bubbles: true }));
+    }
 
     // Add bulk action bar at the top of the listing page
     function addBulkActions() {
@@ -4759,34 +4781,24 @@
       let priced = 0;
       let skipped = 0;
 
-      // Find all items with price inputs
-      document.querySelectorAll('[data-tsa-listing]').forEach(container => {
-        const input = container.querySelector('input[type="text"], input[type="number"], input[class*="price"]');
-        if (!input) return;
+      // Find all rows we've tagged with market data
+      document.querySelectorAll('[data-tsa-listing]').forEach(row => {
+        const mv = parseInt(row.dataset.tsaMv);
+        if (!mv || mv <= 0) { skipped++; return; }
 
-        // Get the item name and look up market value
-        const nameEl = container.querySelector('[class*="name"], .t-overflow, .bold, b, strong');
-        if (!nameEl) return;
+        // Find the price input in this row
+        const inputs = row.querySelectorAll('input');
+        const priceInput = inputs.length > 0 ? inputs[inputs.length - 1] : null;
+        if (!priceInput) { skipped++; return; }
 
-        let name = nameEl.textContent.trim()
-          .replace(/\s*x\d+$/i, '')
-          .replace(/\$[\d,]+/g, '')
-          .replace(/\(\$[\d,]+\)/g, '')
-          .replace(/MV:.*$/g, '')
-          .replace(/\(.*?\)/g, '')
-          .trim();
+        // Skip equipped items (no price input visible)
+        if (row.textContent.includes('Equipped')) { skipped++; return; }
 
-        const item = findItemByName(catalog, name);
-        if (!item || !item.market_value || item.market_value <= 0) { skipped++; return; }
-
-        const mv = item.market_value;
-        const buyPrice = item.buy_price || 0;
+        const buyPrice = 0; // NPC buy price not easily available per-row
         const markedUp = Math.round(mv * (1 + markupPct / 100));
         const afterTax = Math.floor(markedUp * 0.95);
 
         if (mode === 'profitable') {
-          // Only price if selling nets a profit after tax
-          if (buyPrice > 0 && afterTax <= buyPrice) { skipped++; return; }
           if (mv <= 10) { skipped++; return; }
         }
 
@@ -4794,18 +4806,10 @@
         if (mode === 'undercut') {
           price = Math.max(1, mv - 1);
         } else {
-          // Apply markup % to market value
           price = Math.max(1, markedUp);
         }
 
-        input.value = price;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        // Also try to trigger React-style onChange
-        const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        nativeInputValueSetter.call(input, price);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-
+        setInputValue(priceInput, price);
         priced++;
       });
 
