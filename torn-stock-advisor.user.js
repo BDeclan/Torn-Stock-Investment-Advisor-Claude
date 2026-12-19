@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.4.0
+// @version      3.4.1
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4715,14 +4715,44 @@
     };
 
     function setInputValue(input, value) {
-      // Use native setter to trigger React/framework change detection
-      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-      nativeSetter.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const val = String(value);
+
+      // Focus and select all existing text
+      input.focus();
+      input.select();
+
+      // Method 1: execCommand insertText — works with most frameworks
+      if (document.execCommand) {
+        document.execCommand('selectAll', false, null);
+        document.execCommand('insertText', false, val);
+      }
+
+      // Method 2: If execCommand didn't work, try native setter + React internals
+      if (input.value !== val) {
+        // React stores an internal value tracker — we need to override it
+        const tracker = input._valueTracker;
+        if (tracker) tracker.setValue('');
+
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        nativeSetter.call(input, val);
+
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      // Method 3: If still empty, simulate keystrokes
+      if (input.value !== val) {
+        input.value = '';
+        for (const ch of val) {
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+          input.value += ch;
+          input.dispatchEvent(new InputEvent('input', { data: ch, inputType: 'insertText', bubbles: true }));
+          input.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+        }
+      }
+
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      // Also try focus/blur to trigger validation
-      input.dispatchEvent(new Event('focus', { bubbles: true }));
-      input.dispatchEvent(new Event('blur', { bubbles: true }));
+      input.blur();
     }
 
     // Add bulk action bar at the top of the listing page
