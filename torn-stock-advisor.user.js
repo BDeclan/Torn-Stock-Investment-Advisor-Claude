@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.3.2
+// @version      3.3.3
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -895,12 +895,21 @@
 
   async function fetchAllData() {
     // Combine into just 2 API calls instead of 11 to stay well under 100/min limit
+    // Main call: 2 API requests with proven selections
     const [userData, tornData] = await Promise.all([
-      apiCall('user', 'stocks,money,workstats,bars,networth,education,cooldowns,profile,battlestats,properties,attacks,points'),
+      apiCall('user', 'stocks,money,workstats,bars,networth,education,cooldowns,profile,battlestats'),
       apiCall('torn', 'stocks,education'),
     ]);
 
+    // Optional extras — fetch separately so a failure doesn't break everything
+    // These use 1 extra API call (still well under 100/min)
+    let extraData = {};
+    try {
+      extraData = await apiCall('user', 'attacks');
+    } catch(e) {}
+
     // The combined response has all fields merged into one object
+    // points is already in userData from the money selection
     return {
       stocksData: tornData,
       userStocks: userData,
@@ -913,12 +922,13 @@
       userProfile: userData,
       userBattleStats: userData,
       tornEducation: tornData,
+      userAttacks: extraData,
     };
   }
 
   // ── Analysis ──
   function analyzeStocks(data) {
-    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation } = data;
+    const { stocksData, userStocks, userMoney, userWorkStats, userBars, userNetworth, userEducation, userCooldowns, userProfile, userBattleStats, tornEducation, userAttacks } = data;
 
     // Cache work stats for Jobs tab
     if (userWorkStats) {
@@ -937,9 +947,8 @@
     cachedCooldowns = userCooldowns;
     cachedProfile = userProfile;
     cachedBattleStats = userBattleStats;
-    cachedProperties = userData;
-    cachedAttacks = userData;
-    cachedPoints = userData;
+    cachedAttacks = userAttacks;
+    cachedPoints = userData; // points field comes from money selection
 
     // Log networth history
     if (userNetworth && userNetworth.networth) {
@@ -1173,7 +1182,6 @@
   let cachedCooldowns = null;
   let cachedProfile = null;
   let cachedBattleStats = null;
-  let cachedProperties = null;
   let cachedAttacks = null;
   let cachedPoints = null;
   let cachedLevelProgress = null; // { percentage } estimated from HoF rank
@@ -1783,27 +1791,17 @@
       </div>`;
     }
 
-    // ── Property Info ──
-    if (cachedProperties && cachedProperties.properties) {
-      const props = Object.values(cachedProperties.properties);
-      if (props.length > 0) {
-        html += `<div class="tsa-section tsa-collapsible" data-section="property">🏠 Properties</div>`;
-        html += `<div class="tsa-collapse-body" data-for="property">`;
-        for (const prop of props) {
-          const upgrades = [];
-          if (prop.upgrades) {
-            for (const [name, val] of Object.entries(prop.upgrades)) {
-              if (val) upgrades.push(name.replace(/_/g, ' '));
-            }
-          }
-          html += `<div class="tsa-stock" style="padding:8px 12px;">
-            <div style="font-size:12px;font-weight:600;color:${C.text};">${prop.property_type || 'Property'}</div>
-            ${prop.happy ? `<div style="font-size:10px;color:${C.text3};margin-top:2px;">Happy: <strong style="color:${C.amber};">+${prop.happy}</strong></div>` : ''}
-            ${upgrades.length > 0 ? `<div style="font-size:9px;color:${C.text3};margin-top:3px;">${upgrades.map(u => `<span style="background:${C.bg};padding:1px 5px;border-radius:3px;margin-right:3px;">${u}</span>`).join('')}</div>` : ''}
-          </div>`;
-        }
-        html += `</div>`;
-      }
+    // ── Property Info (from profile) ──
+    if (p.property) {
+      html += `<div class="tsa-section tsa-collapsible" data-section="property">🏠 Property</div>`;
+      html += `<div class="tsa-collapse-body" data-for="property">
+        <div class="tsa-stock" style="padding:8px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:600;color:${C.text};">${p.property}</span>
+            <a href="https://www.torn.com/properties.php" target="_blank" style="font-size:9px;color:${C.link};text-decoration:none;">View →</a>
+          </div>
+        </div>
+      </div>`;
     }
 
     // ── Points Value ──
