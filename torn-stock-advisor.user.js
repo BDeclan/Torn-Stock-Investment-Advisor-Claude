@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.3.1
+// @version      3.3.2
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4693,82 +4693,16 @@
         row.dataset.tsaListing = '1';
 
         const mv = item.market_value;
-        const afterTax = Math.floor(mv * 0.95); // 5% sales tax
+        const afterTax = Math.floor(mv * 0.95);
 
-        // Create the price guidance element
-        const guide = document.createElement('span');
-        guide.className = 'tsa-listing-guide';
-        guide.style.cssText = `
-          display:inline-flex;gap:4px;align-items:center;
-          font-size:9px;font-family:Arial,sans-serif;margin-left:6px;white-space:nowrap;
-        `;
-        guide.innerHTML = `
-          <span style="color:#7cc833;font-weight:700;" title="Market value: $${mv.toLocaleString()} · After tax: $${afterTax.toLocaleString()}">MV:$${mv.toLocaleString()}</span>
-          <button class="tsa-price-btn" data-price="${mv}" style="
-            background:#333;border:1px solid #444;color:#7cc833;border-radius:3px;
-            padding:0px 4px;font-size:8px;cursor:pointer;font-weight:700;line-height:16px;
-          " title="Set to market value">MV</button>
-          <button class="tsa-price-btn" data-price="${mv - 1}" style="
-            background:#333;border:1px solid #444;color:#6cb5f9;border-radius:3px;
-            padding:0px 4px;font-size:8px;cursor:pointer;font-weight:700;line-height:16px;
-          " title="Undercut by $1">-1</button>
-        `;
-
-        // Find the price input to insert near it
-        const priceInput = row.querySelector('input[type="text"], input[type="number"], input[class*="price"]');
-        if (priceInput) {
-          priceInput.parentElement.insertBefore(guide, priceInput.nextSibling);
-
-          // Wire up the quick-price buttons
-          guide.querySelectorAll('.tsa-price-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const price = btn.dataset.price;
-              priceInput.value = price;
-              // Trigger input event so Torn's JS picks up the change
-              priceInput.dispatchEvent(new Event('input', { bubbles: true }));
-              priceInput.dispatchEvent(new Event('change', { bubbles: true }));
-            });
-          });
-        } else {
-          // No input found — just show the market value next to the name
-          nameEl.appendChild(guide);
-        }
+        // Insert market value right after the item name — compact, won't overflow
+        const badge = document.createElement('span');
+        badge.className = 'tsa-listing-guide';
+        badge.style.cssText = `font-size:9px;color:#7cc833;font-weight:700;font-family:Arial,sans-serif;`;
+        badge.textContent = ` ($${mv.toLocaleString()})`;
+        badge.title = `Market: $${mv.toLocaleString()} · After 5% tax: $${afterTax.toLocaleString()}`;
+        nameEl.appendChild(badge);
       });
-
-      // Also handle the simpler case: any price input near an item name on market pages
-      if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar') || location.href.includes('addListing')) {
-        document.querySelectorAll('input[class*="price"], input[placeholder*="price"], input[placeholder*="Price"]').forEach(input => {
-          if (input.dataset.tsaListing) return;
-          // Look for a sibling or parent with an item name
-          const container = input.closest('li, tr, div[class*="item"], div[class*="row"], [class*="listing"]');
-          if (!container || container.dataset.tsaListing) return;
-
-          const nameEl = container.querySelector('[class*="name"], .t-overflow, .bold, b, strong');
-          if (!nameEl) return;
-
-          let name = nameEl.textContent.trim().replace(/\s*x\d+$/i, '').replace(/\$[\d,]+/g, '').trim();
-          const item = findItemByName(catalog, name);
-          if (!item || !item.market_value) return;
-
-          input.dataset.tsaListing = '1';
-          container.dataset.tsaListing = '1';
-
-          const mv = item.market_value;
-
-          // Add a small hint under the input
-          const hint = document.createElement('span');
-          hint.style.cssText = `font-size:9px;color:#7cc833;font-weight:600;margin-left:6px;font-family:Arial,sans-serif;cursor:pointer;white-space:nowrap;`;
-          hint.innerHTML = `MV: $${mv.toLocaleString()} <span style="color:#e8a62e;">· net: $${Math.floor(mv * 0.95).toLocaleString()}</span>`;
-          hint.addEventListener('click', () => {
-            input.value = mv;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-          });
-          input.parentElement.appendChild(hint);
-        });
-      }
     };
 
     // Add bulk action bar at the top of the listing page
