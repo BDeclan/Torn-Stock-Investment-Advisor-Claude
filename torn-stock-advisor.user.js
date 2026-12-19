@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.1.0
+// @version      3.2.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -740,6 +740,116 @@
       font-family: Arial, sans-serif;
     }
     #tsa-timer-bar:hover .tsa-timer-label { display: block; }
+
+    /* ── FAB Notification Badge ── */
+    #tsa-fab-badge {
+      position: absolute;
+      top: -4px;
+      left: -4px;
+      min-width: 16px;
+      height: 16px;
+      border-radius: 8px;
+      background: ${C.red};
+      color: #fff;
+      font-size: 9px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0 3px;
+      font-family: Arial, sans-serif;
+    }
+
+    /* ── Collapsible Sections ── */
+    .tsa-collapsible {
+      cursor: pointer;
+      user-select: none;
+    }
+    .tsa-collapsible::after {
+      content: '▾';
+      float: right;
+      font-size: 10px;
+      color: ${C.text3};
+      transition: transform 0.2s;
+    }
+    .tsa-collapsible.collapsed::after {
+      transform: rotate(-90deg);
+    }
+    .tsa-collapse-body {
+      overflow: hidden;
+      transition: max-height 0.25s ease, opacity 0.2s ease;
+      max-height: 2000px;
+      opacity: 1;
+    }
+    .tsa-collapse-body.collapsed {
+      max-height: 0;
+      opacity: 0;
+      margin: 0;
+    }
+
+    /* ── Animations ── */
+    .tsa-stock {
+      transition: transform 0.1s ease, box-shadow 0.15s ease;
+    }
+    .tsa-stock:hover {
+      transform: translateX(2px);
+    }
+    .tsa-stock.featured:hover {
+      box-shadow: 0 2px 8px rgba(124,200,51,0.15);
+    }
+    #tsa-panel {
+      transition: right 0.25s cubic-bezier(0.4,0,0.2,1);
+    }
+
+    /* ── Compact Mode ── */
+    .tsa-compact .tsa-stock {
+      padding: 5px 10px !important;
+    }
+    .tsa-compact .tsa-section {
+      font-size: 9px !important;
+      margin: 8px 0 3px !important;
+    }
+    .tsa-compact .tsa-stock-name {
+      font-size: 11px !important;
+    }
+
+    /* ── Layout Setting Toggles ── */
+    .tsa-toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 0;
+      border-bottom: 1px solid ${C.border};
+    }
+    .tsa-toggle-row:last-child { border-bottom: none; }
+    .tsa-toggle {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      background: ${C.bg};
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.2s;
+      border: 1px solid ${C.border};
+    }
+    .tsa-toggle.on {
+      background: ${C.green};
+      border-color: ${C.green};
+    }
+    .tsa-toggle::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      background: #fff;
+      border-radius: 50%;
+      transition: left 0.2s;
+    }
+    .tsa-toggle.on::after {
+      left: 18px;
+    }
   `;
 
   // ── Helpers ──
@@ -786,7 +896,7 @@
   async function fetchAllData() {
     // Combine into just 2 API calls instead of 11 to stay well under 100/min limit
     const [userData, tornData] = await Promise.all([
-      apiCall('user', 'stocks,money,workstats,bars,networth,education,cooldowns,profile,battlestats'),
+      apiCall('user', 'stocks,money,workstats,bars,networth,education,cooldowns,profile,battlestats,properties,attacks,points'),
       apiCall('torn', 'stocks,education'),
     ]);
 
@@ -827,6 +937,9 @@
     cachedCooldowns = userCooldowns;
     cachedProfile = userProfile;
     cachedBattleStats = userBattleStats;
+    cachedProperties = userData;
+    cachedAttacks = userData;
+    cachedPoints = userData;
 
     // Log networth history
     if (userNetworth && userNetworth.networth) {
@@ -986,7 +1099,7 @@
     // FAB
     const fab = document.createElement('button');
     fab.id = 'tsa-fab';
-    fab.innerHTML = '📊<span class="fab-label">Torn</span>';
+    fab.innerHTML = '📊<span class="fab-label">Torn</span><span id="tsa-fab-badge"></span>';
     fab.title = 'Tornkit';
     document.body.appendChild(fab);
 
@@ -1060,6 +1173,9 @@
   let cachedCooldowns = null;
   let cachedProfile = null;
   let cachedBattleStats = null;
+  let cachedProperties = null;
+  let cachedAttacks = null;
+  let cachedPoints = null;
   let cachedLevelProgress = null; // { percentage } estimated from HoF rank
   let lastUpdated = null;
   let currentSection = 'dashboard';
@@ -1650,6 +1766,91 @@
 
     html += `</div>`;
 
+    // ── Faction Info ──
+    if (p.faction && p.faction.faction_id) {
+      html += `<div class="tsa-section tsa-collapsible" data-section="faction">🏴 Faction</div>`;
+      html += `<div class="tsa-collapse-body" data-for="faction">
+        <div class="tsa-stock" style="padding:8px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <a href="https://www.torn.com/factions.php?step=profile&ID=${p.faction.faction_id}" target="_blank" style="font-size:12px;font-weight:600;color:${C.link};text-decoration:none;">${p.faction.faction_name || 'Unknown'}</a>
+            <span style="font-size:10px;color:${C.text3};">ID: ${p.faction.faction_id}</span>
+          </div>
+          ${p.faction.position ? `<div style="font-size:10px;color:${C.text3};margin-top:2px;">Position: <strong style="color:${C.text};">${p.faction.position}</strong></div>` : ''}
+          <div style="margin-top:4px;">
+            <a href="https://www.torn.com/factions.php" target="_blank" style="font-size:9px;color:${C.link};text-decoration:none;">Open Faction →</a>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    // ── Property Info ──
+    if (cachedProperties && cachedProperties.properties) {
+      const props = Object.values(cachedProperties.properties);
+      if (props.length > 0) {
+        html += `<div class="tsa-section tsa-collapsible" data-section="property">🏠 Properties</div>`;
+        html += `<div class="tsa-collapse-body" data-for="property">`;
+        for (const prop of props) {
+          const upgrades = [];
+          if (prop.upgrades) {
+            for (const [name, val] of Object.entries(prop.upgrades)) {
+              if (val) upgrades.push(name.replace(/_/g, ' '));
+            }
+          }
+          html += `<div class="tsa-stock" style="padding:8px 12px;">
+            <div style="font-size:12px;font-weight:600;color:${C.text};">${prop.property_type || 'Property'}</div>
+            ${prop.happy ? `<div style="font-size:10px;color:${C.text3};margin-top:2px;">Happy: <strong style="color:${C.amber};">+${prop.happy}</strong></div>` : ''}
+            ${upgrades.length > 0 ? `<div style="font-size:9px;color:${C.text3};margin-top:3px;">${upgrades.map(u => `<span style="background:${C.bg};padding:1px 5px;border-radius:3px;margin-right:3px;">${u}</span>`).join('')}</div>` : ''}
+          </div>`;
+        }
+        html += `</div>`;
+      }
+    }
+
+    // ── Points Value ──
+    if (cachedPoints && cachedPoints.points) {
+      const pts = cachedPoints.points;
+      // Try to get points market price from cached data
+      const pointsVal = pts * 45000; // Rough estimate ~$45k per point, updates vary
+      html += `<div class="tsa-section tsa-collapsible" data-section="points">🎖️ Points</div>`;
+      html += `<div class="tsa-collapse-body" data-for="points">
+        <div class="tsa-stock" style="padding:8px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:600;color:${C.text};">${pts.toLocaleString()} points</span>
+            <span style="font-size:11px;color:${C.green};">~${fmt(pointsVal)}</span>
+          </div>
+          <div style="font-size:9px;color:${C.text3};margin-top:2px;">Estimated at ~$45k/point</div>
+        </div>
+      </div>`;
+    }
+
+    // ── Recent Attacks ──
+    if (cachedAttacks && cachedAttacks.attacks) {
+      const attacks = Object.values(cachedAttacks.attacks).sort((a, b) => (b.timestamp_ended || 0) - (a.timestamp_ended || 0)).slice(0, 5);
+      if (attacks.length > 0) {
+        html += `<div class="tsa-section tsa-collapsible" data-section="attacks">⚔️ Recent Attacks</div>`;
+        html += `<div class="tsa-collapse-body" data-for="attacks">`;
+        for (const atk of attacks) {
+          const won = atk.result === 'Attacked' || atk.result === 'Mugged' || atk.result === 'Hospitalized' || atk.result === 'Special';
+          const lost = atk.result === 'Lost';
+          const fled = atk.result === 'Ran away' || atk.result === 'Stalemate';
+          const resultColor = won ? C.green : lost ? C.red : C.amber;
+          const defender = atk.defender_name || 'Unknown';
+          const timeAgoStr = atk.timestamp_ended ? timeAgo(atk.timestamp_ended * 1000) : '';
+          html += `<div class="tsa-stock" style="padding:6px 12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <span style="font-size:11px;font-weight:600;color:${C.text};">${defender}</span>
+                <span style="font-size:9px;color:${C.text3};margin-left:4px;">${timeAgoStr}</span>
+              </div>
+              <span style="font-size:9px;font-weight:700;color:${resultColor};">${atk.result || '?'}</span>
+            </div>
+            ${atk.respect_gain ? `<div style="font-size:9px;color:${C.green};margin-top:1px;">+${atk.respect_gain.toFixed(2)} respect</div>` : ''}
+          </div>`;
+        }
+        html += `</div>`;
+      }
+    }
+
     // ── Cooldown Timers ──
     if (cachedCooldowns) {
       const cd = cachedCooldowns;
@@ -1698,6 +1899,8 @@
     }
 
     body.innerHTML = html;
+    restoreCollapsedStates();
+    updateFabBadge();
   }
 
   // ── Tab: Networth Chart ──
@@ -4123,14 +4326,40 @@
         <div id="tsa-import-status" style="margin-top:8px;font-size:11px;color:${C.text3};"></div>
       </div>
 
+      <div class="tsa-section">🎨 Layout</div>
+      <div class="tsa-stock" style="padding:12px;">
+        <div style="font-size:10px;color:${C.text3};margin-bottom:8px;">Toggle tabs and features on or off.</div>
+        ${(() => {
+          const layout = getLayout();
+          const allTabs = [
+            { id: 'dashboard', label: 'Home' },
+            { id: 'stocks',    label: 'Stocks' },
+            { id: 'jobs',      label: 'Jobs' },
+            { id: 'travel',    label: 'Travel' },
+            { id: 'targets',   label: 'Targets' },
+            { id: 'market',    label: 'Market' },
+          ];
+          return allTabs.map(t => `
+            <div class="tsa-toggle-row">
+              <span style="font-size:11px;color:${C.text};">${t.label}</span>
+              <div class="tsa-toggle ${layout.tabs.includes(t.id) ? 'on' : ''}" data-tab-toggle="${t.id}"></div>
+            </div>
+          `).join('');
+        })()}
+        <div class="tsa-toggle-row" style="margin-top:8px;padding-top:8px;border-top:1px solid ${C.border};">
+          <span style="font-size:11px;color:${C.text};">Compact mode</span>
+          <div class="tsa-toggle ${getLayout().compact ? 'on' : ''}" id="tsa-toggle-compact"></div>
+        </div>
+      </div>
+
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v2.2.0<br>
+          <strong style="color:#ddd;">Tornkit</strong> v3.2.0<br>
           Free & open source. No paywall, no external servers.<br><br>
-          Fetches live data from the Torn API, calculates cost-to-benefit for every stock,
-          and recommends where to invest next. Monthly values are conservative estimates —
-          actual returns vary. This script reads data only and never makes trades.
+          All-in-one toolkit for Torn City: stocks, jobs, travel, targets, market,
+          education, crimes, gym, networth tracking, battle stats & more.
+          This script reads data only and never makes trades or actions.
         </p>
       </div>
 
@@ -4218,6 +4447,33 @@
         }
       };
       reader.readAsText(file);
+    });
+
+    // Layout toggles
+    $$('[data-tab-toggle]').forEach(toggle => {
+      toggle.addEventListener('click', () => {
+        const tabId = toggle.dataset.tabToggle;
+        const layout = getLayout();
+        if (layout.tabs.includes(tabId)) {
+          layout.tabs = layout.tabs.filter(t => t !== tabId);
+          toggle.classList.remove('on');
+        } else {
+          layout.tabs.push(tabId);
+          toggle.classList.add('on');
+        }
+        saveLayout(layout);
+        applyLayout();
+      });
+    });
+
+    // Compact mode toggle
+    $('#tsa-toggle-compact')?.addEventListener('click', () => {
+      const layout = getLayout();
+      layout.compact = !layout.compact;
+      saveLayout(layout);
+      applyLayout();
+      const el = $('#tsa-toggle-compact');
+      if (el) el.classList.toggle('on');
     });
   }
 
@@ -4334,8 +4590,22 @@
           display:inline-block;margin-left:6px;font-size:11px;font-weight:700;
           color:${isProfit ? '#7cc833' : '#d43333'};white-space:nowrap;
         `;
-        badge.textContent = `${isProfit ? '▲' : '▼'} $${Math.abs(profit).toLocaleString()}`;
-        badge.title = `Market value: $${item.market_value.toLocaleString()}`;
+        // Check if this is a travel item and add profit/hour
+        let profitHourStr = '';
+        for (const dest of DESTINATIONS) {
+          const tItem = dest.items.find(i => i.name.toLowerCase() === (item.name || '').toLowerCase());
+          if (tItem) {
+            const travelMins = dest.air; // Assume airstrip
+            const roundTrip = travelMins * 2;
+            if (roundTrip > 0 && profit > 0) {
+              const perHour = Math.round((profit * 5) / roundTrip * 60); // 5 slots minimum
+              profitHourStr = ` · ~${fmt(perHour)}/hr`;
+            }
+            break;
+          }
+        }
+        badge.textContent = `${isProfit ? '▲' : '▼'} $${Math.abs(profit).toLocaleString()}${profitHourStr}`;
+        badge.title = `Market: $${item.market_value.toLocaleString()}${profitHourStr ? '\nProfit/hr based on 5 slots + airstrip' : ''}`;
 
         // Insert after the price or at the end
         const priceEl = el.querySelector('[class*="price"], .price');
@@ -4412,18 +4682,110 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
+  // ── FAB Badge: show notification count when bars are full ──
+  function updateFabBadge() {
+    const badge = document.getElementById('tsa-fab-badge');
+    if (!badge || !cachedBars) return;
+    let count = 0;
+    if (cachedBars.energy && cachedBars.energy.current >= cachedBars.energy.maximum) count++;
+    if (cachedBars.nerve && cachedBars.nerve.current >= cachedBars.nerve.maximum) count++;
+    if (cachedBars.happy && cachedBars.happy.current >= cachedBars.happy.maximum) count++;
+    if (count > 0) {
+      badge.textContent = count;
+      badge.style.display = 'flex';
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+
+  // ── Collapsible Sections (event delegation) ──
+  let collapsibleBound = false;
+  function bindCollapsible() {
+    if (collapsibleBound) return;
+    collapsibleBound = true;
+    document.addEventListener('click', (e) => {
+      const header = e.target.closest('.tsa-collapsible');
+      if (!header) return;
+      const section = header.dataset.section;
+      if (!section) return;
+      header.classList.toggle('collapsed');
+      // Find the matching body
+      const body = header.nextElementSibling;
+      if (body && body.dataset.for === section) {
+        body.classList.toggle('collapsed');
+      }
+      // Save collapsed state
+      const states = JSON.parse(GM_getValue('tsa_collapsed', '{}'));
+      states[section] = header.classList.contains('collapsed');
+      GM_setValue('tsa_collapsed', JSON.stringify(states));
+    });
+  }
+
+  // Restore collapsed states after render
+  function restoreCollapsedStates() {
+    const states = JSON.parse(GM_getValue('tsa_collapsed', '{}'));
+    for (const [section, isCollapsed] of Object.entries(states)) {
+      if (!isCollapsed) continue;
+      const header = document.querySelector(`.tsa-collapsible[data-section="${section}"]`);
+      const body = document.querySelector(`.tsa-collapse-body[data-for="${section}"]`);
+      if (header) header.classList.add('collapsed');
+      if (body) body.classList.add('collapsed');
+    }
+  }
+
+  // ── Layout Customization ──
+  const DEFAULT_LAYOUT = {
+    tabs: ['dashboard', 'stocks', 'jobs', 'travel', 'targets', 'market', 'settings'],
+    compact: false,
+  };
+
+  function getLayout() {
+    try {
+      const saved = JSON.parse(GM_getValue('tsa_layout', '{}'));
+      return { ...DEFAULT_LAYOUT, ...saved };
+    } catch { return { ...DEFAULT_LAYOUT }; }
+  }
+
+  function saveLayout(layout) {
+    GM_setValue('tsa_layout', JSON.stringify(layout));
+  }
+
+  function applyLayout() {
+    const layout = getLayout();
+    // Hide/show tabs
+    const tabContainer = document.getElementById('tsa-primary-tabs');
+    if (tabContainer) {
+      tabContainer.querySelectorAll('.tsa-tab').forEach(tab => {
+        const section = tab.dataset.section;
+        if (section === 'settings') { tab.style.display = ''; return; } // Always show settings
+        tab.style.display = layout.tabs.includes(section) ? '' : 'none';
+      });
+    }
+    // Compact mode
+    const panel = document.getElementById('tsa-panel');
+    if (panel) {
+      if (layout.compact) panel.classList.add('tsa-compact');
+      else panel.classList.remove('tsa-compact');
+    }
+  }
+
   function init() {
     if (document.getElementById('tsa-fab')) return;
     setupXHRInterceptor(); // Must be first — intercepts all AJAX from this point
     createUI();
     createTimerBar();
     bindMarketCardEvents(); // Event delegation — bind once, works for all future cards
+    bindCollapsible(); // Collapsible sections delegation
     setupApplicationWatcher();
     setupJobPageScanner();
+    applyLayout(); // Apply saved tab layout
     // Estimate level progress from HoF (after data loads)
     setTimeout(estimateLevelProgress, 5000);
     // Apply shop market value overlay after a short delay
     setTimeout(applyShopOverlay, 3000);
+    // Update FAB badge periodically
+    setInterval(updateFabBadge, 30000);
+    setTimeout(updateFabBadge, 5000);
   }
 
   if (document.readyState === 'loading') {
