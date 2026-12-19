@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      2.9.4
+// @version      3.0.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -1060,7 +1060,7 @@
   let cachedCooldowns = null;
   let cachedProfile = null;
   let cachedBattleStats = null;
-  let cachedLevelProgress = null; // { current, max, percentage } captured from Torn's own page
+  let cachedLevelProgress = null; // { percentage } estimated from HoF rank
   let lastUpdated = null;
   let currentSection = 'dashboard';
   let currentSubTab = { dashboard: 'overview', stocks: 'recommend', jobs: 'find', settings: null };
@@ -1393,8 +1393,8 @@
     // ── Player Card + Bars (combined) ──
     html += `<div class="tsa-stock" style="border-left:3px solid ${C.green};padding:12px 14px;">`;
 
-    // Try to scrape level progress from page DOM
-    scrapeLevelProgress();
+    // Level progress from HoF estimation (async, may already be cached)
+    if (!cachedLevelProgress) estimateLevelProgress().then(() => { if (cachedLevelProgress) renderCurrentView(); });
     const lvlPct = cachedLevelProgress ? cachedLevelProgress.percentage : null;
 
     // Top row: name + networth
@@ -2595,10 +2595,6 @@
           if (url.includes('joblist') || url.includes('corpinfo') || url.includes('company') || url.includes('job')) {
             parseAjaxResponse(this.responseText, url);
           }
-          // Capture level/XP progress from Torn's sidebar or page data
-          if (url.includes('sidebarAjaxAction') || url.includes('page.php') || url.includes('index.php') || url.includes('getSidebarData') || url.includes('step=getNotifications')) {
-            parseLevelData(this.responseText);
-          }
         } catch(e) {}
       });
       return origSend.apply(this, args);
@@ -2615,75 +2611,96 @@
             try { parseAjaxResponse(text, url); } catch(e) {}
           });
         }
-        if (url && (url.includes('sidebarAjaxAction') || url.includes('getSidebarData') || url.includes('step=getNotifications'))) {
-          response.clone().text().then(text => {
-            try { parseLevelData(text); } catch(e) {}
-          });
-        }
         return response;
       });
     };
   }
 
-  function parseLevelData(text) {
-    if (!text || text.length < 10) return;
-    try {
-      // Try JSON response first
-      const data = JSON.parse(text);
-      // Look for level/XP fields in various response shapes
-      if (data.levelProgress !== undefined) {
-        cachedLevelProgress = { percentage: data.levelProgress };
-      }
-      if (data.user && data.user.levelProgress !== undefined) {
-        cachedLevelProgress = { percentage: data.user.levelProgress };
-      }
-      // Some responses have xpProgress or similar
-      if (data.xpProgress !== undefined) {
-        cachedLevelProgress = { percentage: data.xpProgress };
-      }
-    } catch(e) {
-      // Try to find percentage in HTML response (Torn sometimes embeds it in the page)
-      const match = text.match(/level[_-]?progress[^"]*"[^"]*?(\d+(?:\.\d+)?)\s*%/i) ||
-                    text.match(/xp[_-]?bar[^"]*width:\s*(\d+(?:\.\d+)?)%/i) ||
-                    text.match(/progress__value[^"]*width:\s*(\d+(?:\.\d+)?)%/i);
-      if (match) {
-        cachedLevelProgress = { percentage: parseFloat(match[1]) };
-      }
-    }
-  }
+  // ── Level Progress via HoF Estimation ──
+  // Torn hides exact XP. We estimate progress by comparing the user's
+  // Hall of Fame rank to the rank boundaries of their current level.
+  async function estimateLevelProgress() {
+    const key = GM_getValue('tsa_apikey', '');
+    if (!key || !cachedProfile || !cachedProfile.level) return;
 
-  // Also try to read XP bar from the page DOM directly
-  function scrapeLevelProgress() {
+    // Check cache — only re-estimate every 6 hours
     try {
-      // Torn shows the XP bar in the sidebar — try common selectors
-      const selectors = [
-        '#barLevel .bar-colored-fill___QjYwM',
-        '#barLevel [class*="bar-colored-fill"]',
-        '[class*="level"] [class*="progress"] [class*="fill"]',
-        '#barLevel .progress-bar',
-        '.level-progress-bar',
-        '[class*="levelProgressBar"]',
-      ];
-      for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (el) {
-          const width = el.style.width;
-          if (width && width.includes('%')) {
-            cachedLevelProgress = { percentage: parseFloat(width) };
-            return;
-          }
-          // Try computed width ratio
-          const parent = el.parentElement;
-          if (parent && parent.offsetWidth > 0) {
-            const pct = (el.offsetWidth / parent.offsetWidth) * 100;
-            if (pct > 0 && pct <= 100) {
-              cachedLevelProgress = { percentage: pct };
-              return;
-            }
-          }
-        }
+      const cached = JSON.parse(GM_getValue('tsa_level_progress', '{}'));
+      if (cached.level === cachedProfile.level && cached.ts && (Date.now() - cached.ts < 6 * 3600000)) {
+        cachedLevelProgress = { percentage: cached.pct };
+        return;
       }
     } catch(e) {}
+
+    try {
+      // Step 1: Get user's HoF rank for the "level" category
+      const hofData = await new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: `https://api.torn.com/v2/user/hof?cat=level&key=${key}`,
+          onload(r) {
+            try { resolve(JSON.parse(r.responseText)); } catch(e) { reject(e); }
+          },
+          onerror: reject,
+        });
+      });
+
+      const userRank = hofData && hofData.level ? hofData.level.rank : null;
+      const userLevel = hofData && hofData.level ? hofData.level.value : cachedProfile.level;
+      if (!userRank) return;
+
+      // Step 2: Fetch a range of HoF entries around the user's rank to find level boundaries
+      // We look 500 positions above and below to find where the level changes
+      const searchStart = Math.max(1, userRank - 250);
+      const hofList = await new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: `https://api.torn.com/v2/torn/hof?cat=level&start=${searchStart}&limit=500&key=${key}`,
+          onload(r) {
+            try { resolve(JSON.parse(r.responseText)); } catch(e) { reject(e); }
+          },
+          onerror: reject,
+        });
+      });
+
+      const entries = hofList && hofList.hof ? (Array.isArray(hofList.hof) ? hofList.hof : Object.values(hofList.hof)) : [];
+      if (entries.length === 0) return;
+
+      // Find boundaries: the first rank at this level (top) and the last rank at this level (bottom)
+      let topOfLevel = userRank;   // highest rank (lowest number) at this level
+      let bottomOfLevel = userRank; // lowest rank (highest number) at this level
+
+      for (const e of entries) {
+        const entryLevel = e.value || e.level;
+        const entryRank = e.rank || e.position;
+        if (entryLevel === userLevel) {
+          if (entryRank < topOfLevel) topOfLevel = entryRank;
+          if (entryRank > bottomOfLevel) bottomOfLevel = entryRank;
+        }
+      }
+
+      // Calculate progress: user's position within their level band
+      // Top of level = 100% (about to level up), bottom = 0% (just leveled)
+      const levelRange = bottomOfLevel - topOfLevel;
+      let pct = 0;
+      if (levelRange > 0) {
+        // Higher rank (lower number) = more XP = closer to leveling up
+        pct = ((bottomOfLevel - userRank) / levelRange) * 100;
+        pct = Math.max(0, Math.min(100, pct));
+      }
+
+      cachedLevelProgress = { percentage: parseFloat(pct.toFixed(1)) };
+
+      // Cache result
+      GM_setValue('tsa_level_progress', JSON.stringify({
+        level: userLevel,
+        pct: cachedLevelProgress.percentage,
+        rank: userRank,
+        ts: Date.now(),
+      }));
+    } catch(e) {
+      // Silent fail — level progress is nice-to-have
+    }
   }
 
   function parseAjaxResponse(text, url) {
@@ -4243,9 +4260,8 @@
     bindMarketCardEvents(); // Event delegation — bind once, works for all future cards
     setupApplicationWatcher();
     setupJobPageScanner();
-    // Try to scrape level progress after page finishes rendering
-    setTimeout(scrapeLevelProgress, 3000);
-    setTimeout(scrapeLevelProgress, 8000);
+    // Estimate level progress from HoF (after data loads)
+    setTimeout(estimateLevelProgress, 5000);
   }
 
   if (document.readyState === 'loading') {
