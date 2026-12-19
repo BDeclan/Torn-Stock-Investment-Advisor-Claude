@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.4.1
+// @version      3.4.2
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4717,42 +4717,48 @@
     function setInputValue(input, value) {
       const val = String(value);
 
-      // Focus and select all existing text
+      // Flash green to confirm we found the right input
+      const origBg = input.style.backgroundColor;
+      input.style.backgroundColor = '#7cc83330';
+      setTimeout(() => { input.style.backgroundColor = origBg; }, 1500);
+
+      // Focus the input
+      input.click();
       input.focus();
-      input.select();
 
-      // Method 1: execCommand insertText — works with most frameworks
-      if (document.execCommand) {
-        document.execCommand('selectAll', false, null);
-        document.execCommand('insertText', false, val);
-      }
-
-      // Method 2: If execCommand didn't work, try native setter + React internals
-      if (input.value !== val) {
-        // React stores an internal value tracker — we need to override it
+      // Clear + set via native setter to bypass React controlled components
+      try {
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        // Reset React's value tracker so it sees the change
         const tracker = input._valueTracker;
         if (tracker) tracker.setValue('');
-
-        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        // Set the value
         nativeSetter.call(input, val);
-
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch(e) {
+        input.value = val;
       }
 
-      // Method 3: If still empty, simulate keystrokes
-      if (input.value !== val) {
-        input.value = '';
-        for (const ch of val) {
-          input.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
-          input.value += ch;
-          input.dispatchEvent(new InputEvent('input', { data: ch, inputType: 'insertText', bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
-        }
+      // Fire React-compatible events
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Also try execCommand approach
+      if (!input.value || input.value === 'Price') {
+        input.focus();
+        input.select();
+        try {
+          document.execCommand('selectAll', false, null);
+          document.execCommand('insertText', false, val);
+        } catch(e) {}
+      }
+
+      // Last resort: directly set and trigger keyup which some Torn handlers use
+      if (!input.value || input.value === 'Price') {
+        input.value = val;
+        input.dispatchEvent(new KeyboardEvent('keyup', { key: '0', bubbles: true }));
       }
 
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      input.blur();
     }
 
     // Add bulk action bar at the top of the listing page
