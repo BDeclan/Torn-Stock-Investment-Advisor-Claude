@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.5.0
+// @version      3.6.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4663,63 +4663,60 @@
       // Strategy: scan the entire page for item rows on the Add Listing page.
       // Walk ALL elements looking for rows that have both a name and input fields.
 
-      // First, build a map of all item names visible on the page and their rows
-      const allRows = document.querySelectorAll('li, [class*="row"], [class*="item-wrap"]');
+      // Torn's Add Listing uses:
+      //   Row: <div class="itemRow___...">
+      //   Name: <span class="name___... t-overflow">
+      //   Price: <input placeholder="Price" class="input-money">
+      //   Qty: <input placeholder="Qty" class="input-money">
 
-      allRows.forEach(row => {
-        if (row.dataset.tsaListing) return;
-        if (row.closest('#tsa-panel')) return; // Skip our own panel
+      // Strategy 1: Find price inputs by placeholder, then walk up to find the row and name
+      document.querySelectorAll('input[placeholder="Price"]').forEach(priceInput => {
+        if (priceInput.dataset.tsaPriceTagged) return;
 
-        // Must contain at least one input
-        const inputs = row.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"])');
-        if (inputs.length === 0) return;
+        // Walk up to find the row container
+        let row = priceInput.parentElement;
+        for (let i = 0; i < 10 && row; i++) {
+          if (row.querySelector('[class*="name"]')) break;
+          row = row.parentElement;
+        }
+        if (!row || row.dataset.tsaListing) return;
+        if (row.closest('#tsa-panel')) return;
 
-        // Find item name — Torn uses bold for item names
-        const bold = row.querySelector('b');
-        if (!bold) return;
+        // Find the item name span
+        const nameEl = row.querySelector('[class*="name___"], [class*="name "], span.t-overflow, b, strong');
+        if (!nameEl) return;
 
-        let name = bold.textContent.trim()
-          .replace(/\s*x\s*\d+$/i, '')  // Remove "x4"
-          .replace(/\(\$[\d,]+\)/g, '') // Remove any ($xxx) we added before
+        let name = nameEl.textContent.trim()
+          .replace(/\s*x\s*\d+$/i, '')
+          .replace(/\(\$[\d,]+\)/g, '')
           .trim();
         if (!name || name.length < 2 || name.length > 60) return;
 
         const item = findItemByName(catalog, name);
         if (!item || !item.market_value || item.market_value <= 0) return;
 
-        // Find the price input — it's the widest/last text input
-        let priceInput = null;
-        for (let i = inputs.length - 1; i >= 0; i--) {
-          const inp = inputs[i];
-          // The Price input is wider than Qty — or just take the last one
-          if (!priceInput) priceInput = inp;
-          if (inp.offsetWidth > 80) { priceInput = inp; break; }
-          if (inp.placeholder && inp.placeholder.toLowerCase().includes('price')) { priceInput = inp; break; }
-        }
-        if (!priceInput) return;
-
         row.dataset.tsaListing = '1';
         row.dataset.tsaMv = String(item.market_value);
+        priceInput.dataset.tsaPriceTagged = '1';
 
         const mv = item.market_value;
         const afterTax = Math.floor(mv * 0.95);
 
-        // Add clickable MV badge after item name
-        if (!bold.querySelector('.tsa-listing-guide')) {
+        // Add clickable MV badge after the item name
+        if (!nameEl.querySelector('.tsa-listing-guide')) {
           const badge = document.createElement('span');
           badge.className = 'tsa-listing-guide';
           badge.style.cssText = 'font-size:10px;color:#7cc833;font-weight:700;cursor:pointer;font-family:Arial,sans-serif;';
           badge.textContent = ` ($${mv.toLocaleString()})`;
-          badge.title = `Market: $${mv.toLocaleString()} · Net after 5% tax: $${afterTax.toLocaleString()}\nClick to fill price`;
+          badge.title = `Market: $${mv.toLocaleString()} · Net: $${afterTax.toLocaleString()}\nClick to set price`;
 
-          // Store reference to price input on the badge
           badge.addEventListener('click', ((pi, v) => (e) => {
             e.preventDefault();
             e.stopPropagation();
             setInputValue(pi, v);
           })(priceInput, mv));
 
-          bold.appendChild(badge);
+          nameEl.appendChild(badge);
         }
       });
     };
@@ -4727,47 +4724,19 @@
     function setInputValue(input, value) {
       const val = String(value);
 
-      // Flash green to confirm we found the right input
-      const origBg = input.style.backgroundColor;
+      // Flash green to confirm
       input.style.backgroundColor = '#7cc83330';
-      setTimeout(() => { input.style.backgroundColor = origBg; }, 1500);
+      setTimeout(() => { input.style.backgroundColor = ''; }, 1000);
 
-      // Focus the input
-      input.click();
-      input.focus();
-
-      // Clear + set via native setter to bypass React controlled components
-      try {
-        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        // Reset React's value tracker so it sees the change
-        const tracker = input._valueTracker;
-        if (tracker) tracker.setValue('');
-        // Set the value
-        nativeSetter.call(input, val);
-      } catch(e) {
-        input.value = val;
-      }
-
-      // Fire React-compatible events
+      // This exact sequence works on Torn's React inputs (confirmed via Chrome DevTools):
+      // 1. Reset React's internal value tracker
+      const tracker = input._valueTracker;
+      if (tracker) tracker.setValue('');
+      // 2. Set via native HTMLInputElement setter
+      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      nativeSetter.call(input, val);
+      // 3. Fire input event (React listens to this)
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-
-      // Also try execCommand approach
-      if (!input.value || input.value === 'Price') {
-        input.focus();
-        input.select();
-        try {
-          document.execCommand('selectAll', false, null);
-          document.execCommand('insertText', false, val);
-        } catch(e) {}
-      }
-
-      // Last resort: directly set and trigger keyup which some Torn handlers use
-      if (!input.value || input.value === 'Price') {
-        input.value = val;
-        input.dispatchEvent(new KeyboardEvent('keyup', { key: '0', bubbles: true }));
-      }
-
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
@@ -4835,14 +4804,8 @@
         const mv = parseInt(row.dataset.tsaMv);
         if (!mv || mv <= 0) { skipped++; return; }
 
-        // Find the price input in this row (widest or last text input)
-        const inputs = row.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"])');
-        let priceInput = null;
-        for (let i = inputs.length - 1; i >= 0; i--) {
-          if (!priceInput) priceInput = inputs[i];
-          if (inputs[i].offsetWidth > 80) { priceInput = inputs[i]; break; }
-          if (inputs[i].placeholder && inputs[i].placeholder.toLowerCase().includes('price')) { priceInput = inputs[i]; break; }
-        }
+        // Find the price input by placeholder
+        const priceInput = row.querySelector('input[placeholder="Price"]');
         if (!priceInput) { skipped++; return; }
 
         // Skip equipped items
