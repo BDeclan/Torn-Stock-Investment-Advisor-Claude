@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.3.0
+// @version      3.3.1
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4696,23 +4696,22 @@
         const afterTax = Math.floor(mv * 0.95); // 5% sales tax
 
         // Create the price guidance element
-        const guide = document.createElement('div');
+        const guide = document.createElement('span');
         guide.className = 'tsa-listing-guide';
         guide.style.cssText = `
-          display:flex;gap:8px;align-items:center;padding:3px 0;
-          font-size:10px;font-family:Arial,sans-serif;
+          display:inline-flex;gap:4px;align-items:center;
+          font-size:9px;font-family:Arial,sans-serif;margin-left:6px;white-space:nowrap;
         `;
         guide.innerHTML = `
-          <span style="color:#7cc833;font-weight:700;" title="Average market value">MV: $${mv.toLocaleString()}</span>
-          <span style="color:#e8a62e;" title="Your profit after 5% tax at market value">After tax: $${afterTax.toLocaleString()}</span>
+          <span style="color:#7cc833;font-weight:700;" title="Market value: $${mv.toLocaleString()} · After tax: $${afterTax.toLocaleString()}">MV:$${mv.toLocaleString()}</span>
           <button class="tsa-price-btn" data-price="${mv}" style="
-            background:#333;border:1px solid #555;color:#7cc833;border-radius:3px;
-            padding:1px 6px;font-size:9px;cursor:pointer;font-weight:600;
-          " title="Set price to market value">MV</button>
+            background:#333;border:1px solid #444;color:#7cc833;border-radius:3px;
+            padding:0px 4px;font-size:8px;cursor:pointer;font-weight:700;line-height:16px;
+          " title="Set to market value">MV</button>
           <button class="tsa-price-btn" data-price="${mv - 1}" style="
-            background:#333;border:1px solid #555;color:#6cb5f9;border-radius:3px;
-            padding:1px 6px;font-size:9px;cursor:pointer;font-weight:600;
-          " title="Undercut by $1">-$1</button>
+            background:#333;border:1px solid #444;color:#6cb5f9;border-radius:3px;
+            padding:0px 4px;font-size:8px;cursor:pointer;font-weight:700;line-height:16px;
+          " title="Undercut by $1">-1</button>
         `;
 
         // Find the price input to insert near it
@@ -4739,7 +4738,7 @@
       });
 
       // Also handle the simpler case: any price input near an item name on market pages
-      if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar')) {
+      if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar') || location.href.includes('addListing')) {
         document.querySelectorAll('input[class*="price"], input[placeholder*="price"], input[placeholder*="Price"]').forEach(input => {
           if (input.dataset.tsaListing) return;
           // Look for a sibling or parent with an item name
@@ -4759,11 +4758,9 @@
           const mv = item.market_value;
 
           // Add a small hint under the input
-          const hint = document.createElement('div');
-          hint.style.cssText = `font-size:9px;color:#7cc833;font-weight:600;margin-top:2px;font-family:Arial,sans-serif;`;
+          const hint = document.createElement('span');
+          hint.style.cssText = `font-size:9px;color:#7cc833;font-weight:600;margin-left:6px;font-family:Arial,sans-serif;cursor:pointer;white-space:nowrap;`;
           hint.innerHTML = `MV: $${mv.toLocaleString()} <span style="color:#e8a62e;">· net: $${Math.floor(mv * 0.95).toLocaleString()}</span>`;
-          hint.title = 'Click to set price to market value';
-          hint.style.cursor = 'pointer';
           hint.addEventListener('click', () => {
             input.value = mv;
             input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -4777,8 +4774,12 @@
     // Add bulk action bar at the top of the listing page
     function addBulkActions() {
       if (document.getElementById('tsa-bulk-actions')) return;
-      // Find the listing container
-      const container = document.querySelector('[class*="addListing"], [class*="listing-wrap"], [class*="market-list"], .items-cont');
+      // Find the listing container — Torn's Add Listing page uses various class names
+      const container = document.querySelector(
+        '[class*="addListing"], [class*="listing-wrap"], [class*="market-list"], ' +
+        '.items-cont, [class*="itemMarket"], [class*="content-wrapper"], ' +
+        '#mainContainer .content-title ~ ul, #mainContainer .msg-info-wrap'
+      );
       if (!container) return;
 
       const bar = document.createElement('div');
@@ -4888,7 +4889,7 @@
     listingOverlayApplied = true;
 
     // Watch for dynamic content on market pages
-    if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar')) {
+    if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar') || location.href.includes('addListing')) {
       const obs = new MutationObserver(() => {
         processListings();
         addBulkActions();
