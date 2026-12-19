@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      3.2.1
+// @version      3.3.0
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4651,6 +4651,254 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
+  // ── Add Listing Price Guidance ──
+  // Injects market value and price suggestions on the Item Market "Add Listing" page
+  let listingOverlayApplied = false;
+
+  async function applyListingOverlay() {
+    const catalog = await getShopItemCatalog();
+    if (!catalog) return;
+
+    const processListings = () => {
+      // Torn's Add Listing page shows items with price input fields
+      // Look for listing rows that have item names and price inputs
+      const rows = document.querySelectorAll(
+        '[class*="listing"] [class*="item"], ' +
+        '[class*="addListing"] li, ' +
+        '[class*="item-market"] [class*="row"], ' +
+        '.market-list li, ' +
+        '[class*="itemList"] li, ' +
+        'ul[class*="list"] li[class*="item"]'
+      );
+
+      rows.forEach(row => {
+        if (row.dataset.tsaListing) return;
+
+        // Find the item name
+        const nameEl = row.querySelector('[class*="name"], .t-overflow, .bold, b, strong, span:first-child');
+        if (!nameEl) return;
+
+        let name = nameEl.textContent.trim()
+          .replace(/\s*x\d+$/i, '')
+          .replace(/\$[\d,]+/g, '')
+          .replace(/\(\$[\d,]+\)/g, '')
+          .trim();
+        if (!name || name.length < 2 || name.length > 60) return;
+
+        const item = findItemByName(catalog, name);
+        if (!item || !item.market_value || item.market_value <= 0) return;
+
+        // Check if already processed
+        if (row.dataset.tsaListing) return;
+        row.dataset.tsaListing = '1';
+
+        const mv = item.market_value;
+        const afterTax = Math.floor(mv * 0.95); // 5% sales tax
+
+        // Create the price guidance element
+        const guide = document.createElement('div');
+        guide.className = 'tsa-listing-guide';
+        guide.style.cssText = `
+          display:flex;gap:8px;align-items:center;padding:3px 0;
+          font-size:10px;font-family:Arial,sans-serif;
+        `;
+        guide.innerHTML = `
+          <span style="color:#7cc833;font-weight:700;" title="Average market value">MV: $${mv.toLocaleString()}</span>
+          <span style="color:#e8a62e;" title="Your profit after 5% tax at market value">After tax: $${afterTax.toLocaleString()}</span>
+          <button class="tsa-price-btn" data-price="${mv}" style="
+            background:#333;border:1px solid #555;color:#7cc833;border-radius:3px;
+            padding:1px 6px;font-size:9px;cursor:pointer;font-weight:600;
+          " title="Set price to market value">MV</button>
+          <button class="tsa-price-btn" data-price="${mv - 1}" style="
+            background:#333;border:1px solid #555;color:#6cb5f9;border-radius:3px;
+            padding:1px 6px;font-size:9px;cursor:pointer;font-weight:600;
+          " title="Undercut by $1">-$1</button>
+        `;
+
+        // Find the price input to insert near it
+        const priceInput = row.querySelector('input[type="text"], input[type="number"], input[class*="price"]');
+        if (priceInput) {
+          priceInput.parentElement.insertBefore(guide, priceInput.nextSibling);
+
+          // Wire up the quick-price buttons
+          guide.querySelectorAll('.tsa-price-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const price = btn.dataset.price;
+              priceInput.value = price;
+              // Trigger input event so Torn's JS picks up the change
+              priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+              priceInput.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+          });
+        } else {
+          // No input found — just show the market value next to the name
+          nameEl.appendChild(guide);
+        }
+      });
+
+      // Also handle the simpler case: any price input near an item name on market pages
+      if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar')) {
+        document.querySelectorAll('input[class*="price"], input[placeholder*="price"], input[placeholder*="Price"]').forEach(input => {
+          if (input.dataset.tsaListing) return;
+          // Look for a sibling or parent with an item name
+          const container = input.closest('li, tr, div[class*="item"], div[class*="row"], [class*="listing"]');
+          if (!container || container.dataset.tsaListing) return;
+
+          const nameEl = container.querySelector('[class*="name"], .t-overflow, .bold, b, strong');
+          if (!nameEl) return;
+
+          let name = nameEl.textContent.trim().replace(/\s*x\d+$/i, '').replace(/\$[\d,]+/g, '').trim();
+          const item = findItemByName(catalog, name);
+          if (!item || !item.market_value) return;
+
+          input.dataset.tsaListing = '1';
+          container.dataset.tsaListing = '1';
+
+          const mv = item.market_value;
+
+          // Add a small hint under the input
+          const hint = document.createElement('div');
+          hint.style.cssText = `font-size:9px;color:#7cc833;font-weight:600;margin-top:2px;font-family:Arial,sans-serif;`;
+          hint.innerHTML = `MV: $${mv.toLocaleString()} <span style="color:#e8a62e;">· net: $${Math.floor(mv * 0.95).toLocaleString()}</span>`;
+          hint.title = 'Click to set price to market value';
+          hint.style.cursor = 'pointer';
+          hint.addEventListener('click', () => {
+            input.value = mv;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+          input.parentElement.appendChild(hint);
+        });
+      }
+    };
+
+    // Add bulk action bar at the top of the listing page
+    function addBulkActions() {
+      if (document.getElementById('tsa-bulk-actions')) return;
+      // Find the listing container
+      const container = document.querySelector('[class*="addListing"], [class*="listing-wrap"], [class*="market-list"], .items-cont');
+      if (!container) return;
+
+      const bar = document.createElement('div');
+      bar.id = 'tsa-bulk-actions';
+      bar.style.cssText = `
+        display:flex;gap:6px;padding:8px 12px;margin:8px 0;
+        background:#2a2a2a;border:1px solid #3d3d3d;border-radius:6px;
+        font-family:Arial,sans-serif;align-items:center;flex-wrap:wrap;
+      `;
+      const savedMarkup = GM_getValue('tsa_listing_markup', '0');
+      bar.innerHTML = `
+        <span style="font-size:10px;color:#889;font-weight:700;margin-right:4px;">TORNKIT</span>
+        <button id="tsa-price-all-mv" style="background:#333;border:1px solid #555;color:#7cc833;border-radius:4px;padding:4px 10px;font-size:10px;cursor:pointer;font-weight:600;" title="Price all items at market value + your markup %">
+          💰 Price All
+        </button>
+        <button id="tsa-price-all-undercut" style="background:#333;border:1px solid #555;color:#6cb5f9;border-radius:4px;padding:4px 10px;font-size:10px;cursor:pointer;font-weight:600;" title="Price all at market value minus $1">
+          📉 Undercut
+        </button>
+        <button id="tsa-price-profitable" style="background:#333;border:1px solid #555;color:#e8a62e;border-radius:4px;padding:4px 10px;font-size:10px;cursor:pointer;font-weight:600;" title="Only price items profitable after 5% tax">
+          ✅ Profitable
+        </button>
+        <div style="display:flex;align-items:center;gap:3px;margin-left:4px;">
+          <label style="font-size:9px;color:#889;">Markup:</label>
+          <input type="number" id="tsa-markup-pct" value="${savedMarkup}" min="-50" max="200" step="1" style="width:45px;background:#1e1e1e;border:1px solid #555;color:#ddd;border-radius:3px;padding:3px 4px;font-size:10px;text-align:center;" />
+          <span style="font-size:9px;color:#889;">%</span>
+        </div>
+        <span id="tsa-bulk-status" style="font-size:9px;color:#889;margin-left:auto;"></span>
+      `;
+      container.insertBefore(bar, container.firstChild);
+
+      // Save markup when changed
+      document.getElementById('tsa-markup-pct')?.addEventListener('change', (e) => {
+        GM_setValue('tsa_listing_markup', e.target.value);
+      });
+
+      // Wire up buttons
+      document.getElementById('tsa-price-all-mv')?.addEventListener('click', () => bulkPrice('mv'));
+      document.getElementById('tsa-price-all-undercut')?.addEventListener('click', () => bulkPrice('undercut'));
+      document.getElementById('tsa-price-profitable')?.addEventListener('click', () => bulkPrice('profitable'));
+    }
+
+    function bulkPrice(mode) {
+      const status = document.getElementById('tsa-bulk-status');
+      const markupPct = parseFloat((document.getElementById('tsa-markup-pct') || {}).value) || 0;
+      let priced = 0;
+      let skipped = 0;
+
+      // Find all items with price inputs
+      document.querySelectorAll('[data-tsa-listing]').forEach(container => {
+        const input = container.querySelector('input[type="text"], input[type="number"], input[class*="price"]');
+        if (!input) return;
+
+        // Get the item name and look up market value
+        const nameEl = container.querySelector('[class*="name"], .t-overflow, .bold, b, strong');
+        if (!nameEl) return;
+
+        let name = nameEl.textContent.trim()
+          .replace(/\s*x\d+$/i, '')
+          .replace(/\$[\d,]+/g, '')
+          .replace(/\(\$[\d,]+\)/g, '')
+          .replace(/MV:.*$/g, '')
+          .replace(/\(.*?\)/g, '')
+          .trim();
+
+        const item = findItemByName(catalog, name);
+        if (!item || !item.market_value || item.market_value <= 0) { skipped++; return; }
+
+        const mv = item.market_value;
+        const buyPrice = item.buy_price || 0;
+        const markedUp = Math.round(mv * (1 + markupPct / 100));
+        const afterTax = Math.floor(markedUp * 0.95);
+
+        if (mode === 'profitable') {
+          // Only price if selling nets a profit after tax
+          if (buyPrice > 0 && afterTax <= buyPrice) { skipped++; return; }
+          if (mv <= 10) { skipped++; return; }
+        }
+
+        let price;
+        if (mode === 'undercut') {
+          price = Math.max(1, mv - 1);
+        } else {
+          // Apply markup % to market value
+          price = Math.max(1, markedUp);
+        }
+
+        input.value = price;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        // Also try to trigger React-style onChange
+        const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        nativeInputValueSetter.call(input, price);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+
+        priced++;
+      });
+
+      if (status) {
+        const markupLabel = mode === 'undercut' ? 'undercut $1' : markupPct !== 0 ? `MV ${markupPct > 0 ? '+' : ''}${markupPct}%` : 'at MV';
+        status.textContent = `✓ ${priced} priced (${markupLabel})${skipped > 0 ? ` · ${skipped} skipped` : ''}`;
+        status.style.color = '#7cc833';
+        setTimeout(() => { if (status) status.textContent = ''; }, 5000);
+      }
+    }
+
+    processListings();
+    listingOverlayApplied = true;
+
+    // Watch for dynamic content on market pages
+    if (location.href.includes('imarket') || location.href.includes('ItemMarket') || location.href.includes('bazaar')) {
+      const obs = new MutationObserver(() => {
+        processListings();
+        addBulkActions();
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      // Also try adding bulk actions immediately
+      setTimeout(addBulkActions, 2000);
+    }
+  }
+
   // ── FAB Badge: show notification count when bars are full ──
   function updateFabBadge() {
     const badge = document.getElementById('tsa-fab-badge');
@@ -4752,6 +5000,8 @@
     setTimeout(estimateLevelProgress, 5000);
     // Apply shop market value overlay after a short delay
     setTimeout(applyShopOverlay, 3000);
+    // Apply listing price guidance on market/bazaar pages
+    setTimeout(applyListingOverlay, 3000);
     // Update FAB badge periodically
     setInterval(updateFabBadge, 30000);
     setTimeout(updateFabBadge, 5000);
