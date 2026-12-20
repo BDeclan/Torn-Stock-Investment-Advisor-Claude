@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.0
+// @version      4.0.1
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -254,9 +254,9 @@
       top: 0;
       right: 0;
       z-index: 1000001;
-      width: 420px;
-      max-width: 92vw;
+      width: 100vw;
       height: 100vh;
+      height: 100dvh;
       background: ${C.bg};
       display: flex;
       flex-direction: column;
@@ -306,10 +306,15 @@
       gap: 0;
       border-bottom: 1px solid ${C.border};
       background: ${C.bg2};
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
     }
+    .tsa-tabs::-webkit-scrollbar { display: none; }
     .tsa-tab {
-      flex: 1;
-      padding: 10px 4px 8px;
+      flex: 0 0 auto;
+      padding: 10px 12px 8px;
       text-align: center;
       cursor: pointer;
       border: none;
@@ -322,6 +327,7 @@
       transition: all 0.15s;
       border-bottom: 2px solid transparent;
       font-family: inherit;
+      white-space: nowrap;
     }
     .tsa-tab:hover { color: ${C.text2}; }
     .tsa-tab.active {
@@ -336,8 +342,14 @@
       padding: 0 12px;
       border-bottom: 1px solid ${C.border};
       background: ${C.bg};
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
     }
+    .tsa-subtabs::-webkit-scrollbar { display: none; }
     .tsa-subtab {
+      flex: 0 0 auto;
       padding: 7px 10px 6px;
       cursor: pointer;
       border: none;
@@ -348,6 +360,7 @@
       transition: all 0.15s;
       border-bottom: 2px solid transparent;
       font-family: inherit;
+      white-space: nowrap;
     }
     .tsa-subtab:hover { color: ${C.text2}; }
     .tsa-subtab.active {
