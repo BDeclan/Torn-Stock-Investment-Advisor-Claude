@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.1
+// @version      4.0.2
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -254,7 +254,8 @@
       top: 0;
       right: 0;
       z-index: 1000001;
-      width: 100vw;
+      width: 520px;
+      max-width: 100vw;
       height: 100vh;
       height: 100dvh;
       background: ${C.bg};
