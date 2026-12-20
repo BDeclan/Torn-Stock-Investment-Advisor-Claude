@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.4
+// @version      4.0.5
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -285,6 +285,22 @@
       font-weight: 700;
       color: ${C.green};
     }
+    .tsa-back {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 6px 12px;
+      border-radius: 4px;
+      background: transparent;
+      border: 1px solid ${C.border};
+      color: ${C.green};
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s;
+    }
+    .tsa-back:hover { background: ${C.bg3}; }
     .tsa-close {
       width: 28px;
       height: 28px;
@@ -1141,6 +1157,7 @@
     panel.id = 'tsa-panel';
     panel.innerHTML = `
       <div class="tsa-header">
+        <button class="tsa-back" id="tsa-back">← <span class="tsa-back-label">Torn</span></button>
         <h2>Tornkit</h2>
         <div style="display:flex;gap:6px;">
           <button class="tsa-refresh" id="tsa-refresh" title="Refresh data">↻</button>
@@ -1166,6 +1183,15 @@
     fab.addEventListener('click', () => { fab.style.display = 'none'; togglePanel(true); });
     overlay.addEventListener('click', () => { fab.style.display = ''; togglePanel(false); });
     $('#tsa-close').addEventListener('click', () => { fab.style.display = ''; togglePanel(false); });
+    $('#tsa-back').addEventListener('click', () => { fab.style.display = ''; togglePanel(false); });
+
+    // Swipe right to close on touch devices
+    let touchStartX = 0;
+    panel.addEventListener('touchstart', (e) => { touchStartX = e.touches[0].clientX; }, { passive: true });
+    panel.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      if (dx > 80) { fab.style.display = ''; togglePanel(false); }
+    }, { passive: true });
     $('#tsa-refresh').addEventListener('click', () => {
       const btn = $('#tsa-refresh');
       btn.classList.add('spinning');
