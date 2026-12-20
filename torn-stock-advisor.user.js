@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.3
+// @version      4.0.4
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4851,14 +4851,42 @@
         </div>
       </div>
 
+      <div class="tsa-section">📜 API Key & Data Usage (ToS)</div>
+      <div class="tsa-stock">
+        <p style="color:#889;font-size:12px;margin:0;line-height:1.7;">
+          <strong style="color:#ddd;">How your API key is used</strong><br>
+          Your key is sent <strong>only</strong> to <code style="color:${C.green};font-size:11px;">api.torn.com</code> to fetch your player data
+          (stocks, bars, networth, profile, work stats, education, attacks, events, merits, honors, friends, bazaar).
+          <br><br>
+          <strong style="color:#ddd;">Data storage</strong><br>
+          Your API key and settings are stored <strong>locally in your browser</strong> using Tampermonkey/Userscripts storage (GM_getValue/GM_setValue).
+          Nothing is stored on any external server.
+          <br><br>
+          <strong style="color:#ddd;">Data sharing</strong><br>
+          Tornkit does <strong>not</strong> share, transmit, or send your API key or any personal data to any third party, server, or service.
+          The only outbound requests are to <code style="color:${C.green};font-size:11px;">api.torn.com</code> (Torn's official API) and optionally
+          <code style="color:${C.green};font-size:11px;">oran.pw</code> / <code style="color:${C.green};font-size:11px;">raw.githubusercontent.com</code> for the Baldr's targets list.
+          <br><br>
+          <strong style="color:#ddd;">Required access level</strong><br>
+          Minimum: <strong>Limited</strong>. Full access unlocks all features (attacks, events, merits, honors).
+          <br><br>
+          <strong style="color:#ddd;">Read-only</strong><br>
+          This script only <strong>reads</strong> data via the API. It never performs any in-game actions
+          (no attacking, no buying, no selling, no trading, no travelling).
+          <br><br>
+          <em style="color:${C.text3};font-size:11px;">
+            Compliant with <a href="https://www.torn.com/api.html" target="_blank" style="color:${C.link};">Torn API Terms of Service</a>.
+            Open source under MIT license.
+          </em>
+        </p>
+      </div>
+
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v3.2.0<br>
-          Free & open source. No paywall, no external servers.<br><br>
-          All-in-one toolkit for Torn City: stocks, jobs, travel, targets, market,
-          education, crimes, gym, networth tracking, battle stats & more.
-          This script reads data only and never makes trades or actions.
+          <strong style="color:#ddd;">Tornkit</strong> v${GM_info.script.version}<br>
+          Free & open source. No paywall, no external servers.<br>
+          <a href="https://github.com/BDeclan/Torn-Stock-Investment-Advisor-Claude" target="_blank" style="color:${C.link};">GitHub →</a>
         </p>
       </div>
 
