@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.2
+// @version      4.0.3
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -5050,104 +5050,119 @@
     return null;
   }
 
-  async function applyShopOverlay() {
-    if (shopOverlayApplied) return;
+  function hasBadge(el) {
+    if (el.querySelector('.tsa-market-badge')) return true;
+    let parent = el.parentElement;
+    while (parent && parent !== document.body) {
+      if (parent.querySelector('.tsa-market-badge')) return true;
+      if (parent.dataset.tsaOverlay) return true;
+      parent = parent.parentElement;
+    }
+    return false;
+  }
+
+  function addShopBadge(el, item, nameEl) {
+    if (hasBadge(el)) return;
+    el.dataset.tsaOverlay = '1';
+
+    const priceMatch = el.textContent.match(/\$[\d,]+/);
+    const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
+    const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
+    const isProfit = profit > 0;
+
+    let profitHourStr = '';
+    for (const dest of DESTINATIONS) {
+      const tItem = dest.items.find(i => i.name.toLowerCase() === (item.name || '').toLowerCase());
+      if (tItem) {
+        const roundTrip = dest.air * 2;
+        if (roundTrip > 0 && profit > 0) {
+          const perHour = Math.round((profit * 5) / roundTrip * 60);
+          profitHourStr = ` · ~${fmt(perHour)}/hr`;
+        }
+        break;
+      }
+    }
+
+    const badge = document.createElement('span');
+    badge.className = 'tsa-market-badge';
+    badge.style.cssText = `display:inline-block;margin-left:6px;font-size:11px;font-weight:700;color:${isProfit ? '#7cc833' : '#d43333'};white-space:nowrap;`;
+    badge.textContent = `(${fmt(item.market_value)})`;
+    badge.title = `Market: ${fmt(item.market_value)} · Profit: ${isProfit ? '+' : ''}${fmt(profit)}${profitHourStr}`;
+
+    const target = nameEl || el;
+    target.appendChild(badge);
+  }
+
+  async function processShopItems() {
     const catalog = await getShopItemCatalog();
     if (!catalog) return;
 
-    // Find all item containers on the page
-    // Torn shops use various structures — try multiple selectors
-    function hasBadge(el) {
-      // Check if this element or any ancestor/descendant already has a badge
-      if (el.querySelector('.tsa-market-badge')) return true;
-      let parent = el.parentElement;
-      while (parent && parent !== document.body) {
-        if (parent.querySelector('.tsa-market-badge')) return true;
-        if (parent.dataset.tsaOverlay) return true;
-        parent = parent.parentElement;
-      }
-      return false;
+    // Broad selectors — catch items across all Torn shop pages, inventory, item pages
+    const selectors = [
+      '.items-cont li',
+      '[class*="itemsList"] li',
+      '.buy-items-wrap li',
+      '.buy-items li',
+      '.shop-item',
+      '[class*="shopItem"]',
+      '[class*="item-wrap"]',
+      '[class*="itemWrap"]',
+      '.item-info-wrap',
+      '.clearfix.item-cont',
+      '[class*="stockItem"]',
+    ];
+
+    for (const sel of selectors) {
+      document.querySelectorAll(sel).forEach(el => {
+        if (el.dataset.tsaOverlay) return;
+        if (hasBadge(el)) { el.dataset.tsaOverlay = '1'; return; }
+
+        // Find the item name — try common Torn element patterns
+        const nameEl = el.querySelector('[class*="name"]:not([class*="user"]):not([class*="Name"]), .t-overflow, .bold, b, strong, .title-wrap span:first-child');
+        if (!nameEl) return;
+
+        // Clean the name — remove quantity suffixes, prices, extra whitespace
+        let name = nameEl.textContent.trim()
+          .replace(/\s*x\d+$/i, '')     // "Bond Paper x3" → "Bond Paper"
+          .replace(/\$[\d,]+/g, '')      // Remove prices
+          .replace(/\(\$[\d,]+\)/g, '')  // Remove ($854)
+          .trim();
+        if (!name || name.length < 2 || name.length > 60) return;
+
+        const item = findItemByName(catalog, name);
+        if (!item || !item.market_value || item.market_value <= 0) return;
+
+        addShopBadge(el, item, nameEl);
+      });
     }
+  }
 
-    function addBadge(el, item, nameEl) {
-      if (hasBadge(el)) return;
-      el.dataset.tsaOverlay = '1';
+  async function applyShopOverlay() {
+    // Run immediately
+    await processShopItems();
 
-      const priceMatch = el.textContent.match(/\$[\d,]+/);
-      const buyPrice = priceMatch ? parseInt(priceMatch[0].replace(/[$,]/g, '')) : 0;
-      const profit = buyPrice > 0 ? item.market_value - buyPrice : item.market_value;
-      const isProfit = profit > 0;
+    if (!shopOverlayApplied) {
+      shopOverlayApplied = true;
 
-      // Check if this is a travel item and add profit/hour
-      let profitHourStr = '';
-      for (const dest of DESTINATIONS) {
-        const tItem = dest.items.find(i => i.name.toLowerCase() === (item.name || '').toLowerCase());
-        if (tItem) {
-          const roundTrip = dest.air * 2;
-          if (roundTrip > 0 && profit > 0) {
-            const perHour = Math.round((profit * 5) / roundTrip * 60);
-            profitHourStr = ` · ~${fmt(perHour)}/hr`;
-          }
-          break;
+      // MutationObserver to catch dynamically loaded content (new items appearing)
+      const observer = new MutationObserver(() => {
+        processShopItems();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      // Watch for Torn's AJAX page navigation (URL changes without full reload)
+      let lastUrl = location.href;
+      setInterval(() => {
+        if (location.href !== lastUrl) {
+          lastUrl = location.href;
+          // Clear old badges on page change — new content will get fresh ones
+          document.querySelectorAll('[data-tsa-overlay]').forEach(el => delete el.dataset.tsaOverlay);
+          document.querySelectorAll('.tsa-market-badge').forEach(el => el.remove());
+          setTimeout(processShopItems, 1500);
+          setTimeout(processShopItems, 4000);
         }
-      }
-
-      const badge = document.createElement('span');
-      badge.className = 'tsa-market-badge';
-      badge.style.cssText = `display:inline-block;margin-left:6px;font-size:11px;font-weight:700;color:${isProfit ? '#7cc833' : '#d43333'};white-space:nowrap;`;
-      badge.textContent = `(${fmt(item.market_value)})`;
-      badge.title = `Market: ${fmt(item.market_value)} · Profit: ${isProfit ? '+' : ''}${fmt(profit)}${profitHourStr}`;
-
-      const target = nameEl || el;
-      target.appendChild(badge);
+      }, 1000);
     }
-
-    const processElements = () => {
-      // Broad selector — catch items across shops, inventory, item pages
-      // Use a single pass to avoid duplicates
-      const selectors = [
-        '.items-cont li',
-        '[class*="itemsList"] li',
-        '.buy-items-wrap li',
-        '.buy-items li',
-        '.shop-item',
-        '[class*="shopItem"]',
-      ];
-
-      for (const sel of selectors) {
-        document.querySelectorAll(sel).forEach(el => {
-          if (el.dataset.tsaOverlay) return;
-          if (hasBadge(el)) { el.dataset.tsaOverlay = '1'; return; }
-
-          // Find the item name — try common Torn element patterns
-          const nameEl = el.querySelector('[class*="name"]:not([class*="user"]), .t-overflow, .bold, b, strong, .title-wrap span:first-child');
-          if (!nameEl) return;
-
-          // Clean the name — remove quantity suffixes, prices, extra whitespace
-          let name = nameEl.textContent.trim()
-            .replace(/\s*x\d+$/i, '')     // "Bond Paper x3" → "Bond Paper"
-            .replace(/\$[\d,]+/g, '')      // Remove prices
-            .replace(/\(\$[\d,]+\)/g, '')  // Remove ($854)
-            .trim();
-          if (!name || name.length < 2 || name.length > 60) return;
-
-          const item = findItemByName(catalog, name);
-          if (!item || !item.market_value || item.market_value <= 0) return;
-
-          addBadge(el, item, nameEl);
-        });
-      }
-    };
-
-    // Apply immediately and also watch for DOM changes (Torn loads content dynamically)
-    processElements();
-    shopOverlayApplied = true;
-
-    // MutationObserver to catch dynamically loaded content
-    const observer = new MutationObserver(() => {
-      processElements();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   // ── Add Listing Price Guidance ──
