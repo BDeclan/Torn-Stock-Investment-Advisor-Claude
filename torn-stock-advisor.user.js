@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.5
+// @version      4.0.6
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -4910,7 +4910,7 @@
       <div class="tsa-section">ℹ️ About</div>
       <div class="tsa-stock">
         <p style="color:#889;font-size:12px;margin:0;line-height:1.6;">
-          <strong style="color:#ddd;">Tornkit</strong> v${GM_info.script.version}<br>
+          <strong style="color:#ddd;">Tornkit</strong> v${typeof GM_info !== 'undefined' ? GM_info.script.version : '4.0.5'}<br>
           Free & open source. No paywall, no external servers.<br>
           <a href="https://github.com/BDeclan/Torn-Stock-Investment-Advisor-Claude" target="_blank" style="color:${C.link};">GitHub →</a>
         </p>
@@ -5511,24 +5511,33 @@
   }
 
   function init() {
-    if (document.getElementById('tsa-fab')) return;
-    setupXHRInterceptor(); // Must be first — intercepts all AJAX from this point
-    createUI();
-    createTimerBar();
-    bindMarketCardEvents(); // Event delegation — bind once, works for all future cards
-    bindCollapsible(); // Collapsible sections delegation
-    setupApplicationWatcher();
-    setupJobPageScanner();
-    applyLayout(); // Apply saved tab layout
-    // Estimate level progress from HoF (after data loads)
-    setTimeout(estimateLevelProgress, 5000);
-    // Apply shop market value overlay after a short delay
-    setTimeout(applyShopOverlay, 3000);
-    // Apply listing price guidance on market/bazaar pages
-    setTimeout(applyListingOverlay, 3000);
-    // Update FAB badge periodically
-    setInterval(updateFabBadge, 30000);
-    setTimeout(updateFabBadge, 5000);
+    try {
+      // Guard: check essential GM_ APIs exist (Userscripts iOS may lack some)
+      if (typeof GM_getValue === 'undefined' || typeof GM_setValue === 'undefined') {
+        console.error('[Tornkit] GM_getValue/GM_setValue not available — script cannot run.');
+        return;
+      }
+      if (document.getElementById('tsa-fab')) return;
+      setupXHRInterceptor(); // Must be first — intercepts all AJAX from this point
+      createUI();
+      createTimerBar();
+      bindMarketCardEvents(); // Event delegation — bind once, works for all future cards
+      bindCollapsible(); // Collapsible sections delegation
+      setupApplicationWatcher();
+      setupJobPageScanner();
+      applyLayout(); // Apply saved tab layout
+      // Estimate level progress from HoF (after data loads)
+      setTimeout(estimateLevelProgress, 5000);
+      // Apply shop market value overlay after a short delay
+      setTimeout(applyShopOverlay, 3000);
+      // Apply listing price guidance on market/bazaar pages
+      setTimeout(applyListingOverlay, 3000);
+      // Update FAB badge periodically
+      setInterval(updateFabBadge, 30000);
+      setTimeout(updateFabBadge, 5000);
+    } catch(e) {
+      console.error('[Tornkit] Init failed:', e);
+    }
   }
 
   if (document.readyState === 'loading') {
