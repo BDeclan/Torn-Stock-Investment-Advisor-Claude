@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.6
+// @version      4.0.7
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -774,21 +774,41 @@
     /* ── FAB Notification Badge ── */
     #tsa-fab-badge {
       position: absolute;
-      top: -4px;
-      left: -4px;
-      min-width: 16px;
-      height: 16px;
-      border-radius: 8px;
+      top: -6px;
+      left: -10px;
+      border-radius: 6px;
       background: ${C.red};
       color: #fff;
-      font-size: 9px;
+      font-size: 8px;
       font-weight: 700;
       display: none;
       align-items: center;
-      justify-content: center;
-      padding: 0 3px;
+      gap: 1px;
+      padding: 2px 4px;
       font-family: Arial, sans-serif;
+      white-space: nowrap;
+      letter-spacing: 0.5px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+      animation: tsa-badge-pulse 2s ease-in-out infinite;
     }
+    @keyframes tsa-badge-pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+    }
+    .tsa-badge-letter {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      line-height: 11px;
+      text-align: center;
+      border-radius: 3px;
+      font-size: 7px;
+      font-weight: 800;
+    }
+    .tsa-badge-e { background: #7cc833; color: #000; }
+    .tsa-badge-n { background: #e34444; color: #fff; }
+    .tsa-badge-h { background: #ffc107; color: #000; }
+    .tsa-badge-d { background: #3b82f6; color: #fff; }
 
     /* ── Collapsible Sections ── */
     .tsa-collapsible {
@@ -5426,14 +5446,35 @@
   // ── FAB Badge: show notification count when bars are full ──
   function updateFabBadge() {
     const badge = document.getElementById('tsa-fab-badge');
-    if (!badge || !cachedBars) return;
-    let count = 0;
-    if (cachedBars.energy && cachedBars.energy.current >= cachedBars.energy.maximum) count++;
-    if (cachedBars.nerve && cachedBars.nerve.current >= cachedBars.nerve.maximum) count++;
-    if (cachedBars.happy && cachedBars.happy.current >= cachedBars.happy.maximum) count++;
-    if (count > 0) {
-      badge.textContent = count;
+    if (!badge) return;
+
+    const alerts = [];
+
+    // Full bars
+    if (cachedBars) {
+      if (cachedBars.energy && cachedBars.energy.current >= cachedBars.energy.maximum)
+        alerts.push({ letter: 'E', cls: 'tsa-badge-e', tip: `Energy full (${cachedBars.energy.current}/${cachedBars.energy.maximum})` });
+      if (cachedBars.nerve && cachedBars.nerve.current >= cachedBars.nerve.maximum)
+        alerts.push({ letter: 'N', cls: 'tsa-badge-n', tip: `Nerve full (${cachedBars.nerve.current}/${cachedBars.nerve.maximum})` });
+      if (cachedBars.happy && cachedBars.happy.current >= cachedBars.happy.maximum)
+        alerts.push({ letter: 'H', cls: 'tsa-badge-h', tip: `Happy full (${cachedBars.happy.current}/${cachedBars.happy.maximum})` });
+    }
+
+    // Cooldowns ready (drug, medical, booster)
+    if (cachedCooldowns) {
+      if (cachedCooldowns.drug === 0)
+        alerts.push({ letter: 'D', cls: 'tsa-badge-d', tip: 'Drug cooldown ready' });
+    }
+
+    if (alerts.length > 0) {
+      badge.innerHTML = alerts.map(a =>
+        `<span class="tsa-badge-letter ${a.cls}" title="${a.tip}">${a.letter}</span>`
+      ).join('');
+      badge.title = alerts.map(a => a.tip).join(' · ');
       badge.style.display = 'flex';
+      // Pulse only when energy or nerve full (the important ones)
+      const urgent = alerts.some(a => a.letter === 'E' || a.letter === 'N');
+      badge.style.animationName = urgent ? 'tsa-badge-pulse' : 'none';
     } else {
       badge.style.display = 'none';
     }
