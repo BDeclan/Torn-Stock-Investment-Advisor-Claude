@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tornkit
 // @namespace    tornkit
-// @version      4.0.7
+// @version      4.0.8
 // @description  All-in-one toolkit for Torn City: stocks, jobs, networth, education, timers & more. No paywall.
 // @author       BDeclan
 // @match        https://www.torn.com/*
@@ -5125,13 +5125,9 @@
   }
 
   function hasBadge(el) {
+    // Only check this element itself — not ancestors (which would match sibling items)
     if (el.querySelector('.tsa-market-badge')) return true;
-    let parent = el.parentElement;
-    while (parent && parent !== document.body) {
-      if (parent.querySelector('.tsa-market-badge')) return true;
-      if (parent.dataset.tsaOverlay) return true;
-      parent = parent.parentElement;
-    }
+    if (el.dataset.tsaOverlay) return true;
     return false;
   }
 
